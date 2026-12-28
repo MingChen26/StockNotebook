@@ -43,6 +43,7 @@ interface NotebookContextValue {
   syncError: string | null;
   lastSyncedAt: string | null;
   googleAuthConfigured: boolean;
+  authReady: boolean;
   isAuthenticated: boolean;
   userEmail: string | null;
   conflictRemoteDb: StockNotebookDB | null;
@@ -82,6 +83,7 @@ function NotebookProviderInner({ children }: { children: React.ReactNode }) {
   const { data: session, status: sessionStatus } = useSession();
   const [db, setDb] = useState<StockNotebookDB>(() => createEmptyDB());
   const [hydrated, setHydrated] = useState(false);
+  const [configLoaded, setConfigLoaded] = useState(false);
   const [googleAuthConfigured, setGoogleAuthConfigured] = useState(false);
   const [syncStatus, setSyncStatus] = useState<SyncStatus>('local');
   const [syncError, setSyncError] = useState<string | null>(null);
@@ -114,6 +116,9 @@ function NotebookProviderInner({ children }: { children: React.ReactNode }) {
       })
       .catch(() => {
         setGoogleAuthConfigured(false);
+      })
+      .finally(() => {
+        setConfigLoaded(true);
       });
   }, []);
 
@@ -517,6 +522,8 @@ function NotebookProviderInner({ children }: { children: React.ReactNode }) {
     [allTransactions, db.marketPrices, db.settings],
   );
 
+  const authReady = hydrated && configLoaded && sessionStatus !== 'loading';
+
   const value: NotebookContextValue = {
     db,
     allTransactions,
@@ -525,6 +532,7 @@ function NotebookProviderInner({ children }: { children: React.ReactNode }) {
     syncError,
     lastSyncedAt,
     googleAuthConfigured,
+    authReady,
     isAuthenticated,
     userEmail: session?.user?.email ?? null,
     conflictRemoteDb,
