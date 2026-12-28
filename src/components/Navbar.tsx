@@ -16,6 +16,7 @@ import {
   LogOut,
 } from 'lucide-react';
 import { useNotebook } from './Providers';
+import { saveSelectedDriveFileId } from '@/lib/storage';
 
 export type ActiveTab = 'dashboard' | 'history' | 'settings';
 
@@ -49,6 +50,20 @@ export function Navbar({ activeTab, onTabChange, onOpenAddModal }: NavbarProps) 
           <CloudOff className="h-3.5 w-3.5 text-slate-500" />
           本機模式
         </span>
+      );
+    }
+
+    if (syncStatus === 'local') {
+      return (
+        <button
+          type="button"
+          onClick={() => onTabChange('settings')}
+          className="inline-flex items-center gap-1.5 rounded-full border border-amber-200 bg-amber-50 px-2.5 py-1 text-xs font-medium text-amber-800 hover:bg-amber-100"
+          title="點擊前往參數設定選擇或建立 Google Drive 同步檔案"
+        >
+          <CloudOff className="h-3.5 w-3.5 text-amber-600" />
+          尚未選擇雲端檔案
+        </button>
       );
     }
 
@@ -137,7 +152,10 @@ export function Navbar({ activeTab, onTabChange, onOpenAddModal }: NavbarProps) 
             isAuthenticated ? (
               <button
                 type="button"
-                onClick={() => void signOut()}
+                onClick={() => {
+                  saveSelectedDriveFileId('');
+                  void signOut();
+                }}
                 className="hidden items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 sm:inline-flex"
                 title={userEmail ?? '登出 Google 帳號'}
               >

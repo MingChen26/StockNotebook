@@ -107,7 +107,10 @@ function loadGooglePickerSdk(): Promise<void> {
     });
   }
 
-  return gapiScriptPromise;
+  return gapiScriptPromise.catch((err) => {
+    gapiScriptPromise = null;
+    throw err;
+  });
 }
 
 /**

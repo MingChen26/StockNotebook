@@ -17,9 +17,16 @@ export async function GET(request: NextRequest) {
     );
   }
 
-  return NextResponse.json({
-    accessToken: token.accessToken,
-    apiKey,
-    appId,
-  });
+  return NextResponse.json(
+    {
+      accessToken: token.accessToken,
+      apiKey,
+      appId,
+    },
+    {
+      headers: {
+        'Cache-Control': 'no-store, private',
+      },
+    },
+  );
 }
