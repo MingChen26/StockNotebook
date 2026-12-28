@@ -19,14 +19,16 @@ import {
   createSampleDB,
   DEFAULT_SETTINGS,
   loadDividendCache,
+  loadLivePricesCache,
   loadLocalDB,
   loadSelectedDriveFileId,
   saveDividendCache,
+  saveLivePricesCache,
   saveLocalDB,
   saveSelectedDriveFileId,
 } from '@/lib/storage';
 import { openGoogleDrivePicker } from '@/lib/googlePicker';
-import type { DividendEvent } from '@/lib/twStockApi';
+import type { DividendEvent, StockInfoResult } from '@/lib/twStockApi';
 import type {
   PortfolioResult,
   Settings,
@@ -59,6 +61,10 @@ interface NotebookContextValue {
   dividendsLoading: boolean;
   autoDividendCount: number;
   refreshDividends: () => Promise<void>;
+  livePrices: Record<string, number>;
+  effectiveMarketPrices: Record<string, number>;
+  pricesLoading: boolean;
+  refreshPrices: () => Promise<void>;
   addTransaction: (tx: Omit<Transaction, 'id'> & { id?: string }) => void;
   updateTransaction: (tx: Transaction) => void;
   deleteTransaction: (id: string) => void;
@@ -101,8 +107,12 @@ function NotebookProviderInner({ children }: { children: React.ReactNode }) {
   const [conflictRemoteDb, setConflictRemoteDb] = useState<StockNotebookDB | null>(null);
   const [dividendsBySymbol, setDividendsBySymbol] = useState<Record<string, DividendEvent[]>>({});
   const [dividendsLoading, setDividendsLoading] = useState(false);
+  const [livePrices, setLivePrices] = useState<Record<string, number>>({});
+  const [pricesLoading, setPricesLoading] = useState(false);
   const fetchedSymbolsRef = useRef<Set<string>>(new Set());
   const inFlightSymbolsRef = useRef<Set<string>>(new Set());
+  const fetchedPriceSymbolsRef = useRef<Set<string>>(new Set());
+  const inFlightPriceSymbolsRef = useRef<Set<string>>(new Set());
   const syncTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const initialDrivePullDone = useRef(false);
 
@@ -116,6 +126,7 @@ function NotebookProviderInner({ children }: { children: React.ReactNode }) {
     setDb(loaded);
     const cachedDividends = loadDividendCache();
     setDividendsBySymbol(cachedDividends);
+    setLivePrices(loadLivePricesCache());
     const savedDriveId = loadSelectedDriveFileId();
     setSelectedDriveFileId(savedDriveId);
     if (savedDriveId) {
@@ -359,8 +370,12 @@ function NotebookProviderInner({ children }: { children: React.ReactNode }) {
   const commitDb = useCallback(
     (updater: (prev: StockNotebookDB) => StockNotebookDB) => {
       setDb((prev) => {
+        const updated = updater(prev);
+        if (updated === prev) {
+          return prev;
+        }
         const next: StockNotebookDB = {
-          ...updater(prev),
+          ...updated,
           version: 1,
           updatedAt: new Date().toISOString(),
         };
@@ -591,6 +606,50 @@ function NotebookProviderInner({ children }: { children: React.ReactNode }) {
     await fetchDividendsForSymbols(symbols);
   }, [db.transactions, fetchDividendsForSymbols]);
 
+  const fetchPricesForSymbols = useCallback(
+    async (symbols: string[], forceRefresh = false): Promise<Record<string, number>> => {
+      if (symbols.length === 0) return {};
+      setPricesLoading(true);
+      const updatedMap: Record<string, number> = {};
+      try {
+        const entries = await Promise.all(
+          symbols.map(async (sym) => {
+            try {
+              const query = forceRefresh ? '&refresh=1' : '';
+              const res = await fetch(
+                `/api/stock/info?symbol=${encodeURIComponent(sym)}${query}`,
+                { cache: 'no-store' },
+              );
+              if (!res.ok) return [sym, null] as const;
+              const json = (await res.json()) as StockInfoResult;
+              return [sym, json.price] as const;
+            } catch {
+              return [sym, null] as const;
+            } finally {
+              inFlightPriceSymbolsRef.current.delete(sym);
+            }
+          }),
+        );
+
+        setLivePrices((prev) => {
+          const next = { ...prev };
+          for (const [sym, price] of entries) {
+            if (typeof price === 'number' && price > 0) {
+              next[sym] = price;
+              updatedMap[sym] = price;
+            }
+          }
+          saveLivePricesCache(next);
+          return next;
+        });
+      } finally {
+        setPricesLoading(false);
+      }
+      return updatedMap;
+    },
+    [],
+  );
+
   const autoDividends = useMemo(
     () => generateAutoDividendTransactions(db.transactions, dividendsBySymbol),
     [db.transactions, dividendsBySymbol],
@@ -601,9 +660,69 @@ function NotebookProviderInner({ children }: { children: React.ReactNode }) {
     [autoDividends, db.transactions],
   );
 
+  const heldSymbols = useMemo(() => {
+    const shareMap = new Map<string, number>();
+    for (const tx of allTransactions) {
+      const sym = tx.symbol.trim().toUpperCase();
+      if (!sym) continue;
+      const cur = shareMap.get(sym) ?? 0;
+      if (tx.type === 'BUY' || tx.type === 'STOCK_DIVIDEND') {
+        shareMap.set(sym, cur + tx.shares);
+      } else if (tx.type === 'SELL') {
+        shareMap.set(sym, Math.max(0, cur - tx.shares));
+      }
+    }
+    return Array.from(shareMap.entries())
+      .filter(([, shares]) => shares > 0)
+      .map(([sym]) => sym);
+  }, [allTransactions]);
+
+  // Automatically fetch live prices only for currently held symbols
+  useEffect(() => {
+    if (!hydrated || !configLoaded) return;
+    if (googleAuthConfigured && !isAuthenticated) return;
+    const missing = heldSymbols.filter(
+      (sym) =>
+        !fetchedPriceSymbolsRef.current.has(sym) &&
+        !inFlightPriceSymbolsRef.current.has(sym),
+    );
+    if (missing.length === 0) return;
+    for (const sym of missing) {
+      fetchedPriceSymbolsRef.current.add(sym);
+      inFlightPriceSymbolsRef.current.add(sym);
+    }
+    void fetchPricesForSymbols(missing, false);
+  }, [configLoaded, fetchPricesForSymbols, googleAuthConfigured, heldSymbols, hydrated, isAuthenticated]);
+
+  const refreshPrices = useCallback(async () => {
+    for (const sym of heldSymbols) {
+      fetchedPriceSymbolsRef.current.add(sym);
+    }
+    const fetched = await fetchPricesForSymbols(heldSymbols, true);
+    const fetchedKeys = Object.keys(fetched);
+    if (fetchedKeys.length > 0) {
+      commitDb((prev) => {
+        const nextMarketPrices = { ...prev.marketPrices };
+        let changed = false;
+        for (const sym of fetchedKeys) {
+          if (sym in nextMarketPrices) {
+            delete nextMarketPrices[sym];
+            changed = true;
+          }
+        }
+        return changed ? { ...prev, marketPrices: nextMarketPrices } : prev;
+      });
+    }
+  }, [commitDb, fetchPricesForSymbols, heldSymbols]);
+
+  const effectiveMarketPrices = useMemo(
+    () => ({ ...livePrices, ...db.marketPrices }),
+    [db.marketPrices, livePrices],
+  );
+
   const portfolio = useMemo(
-    () => calculatePortfolio(allTransactions, db.marketPrices, db.settings),
-    [allTransactions, db.marketPrices, db.settings],
+    () => calculatePortfolio(allTransactions, effectiveMarketPrices, db.settings),
+    [allTransactions, db.settings, effectiveMarketPrices],
   );
 
   const authReady = hydrated && configLoaded && sessionStatus !== 'loading';
@@ -631,6 +750,10 @@ function NotebookProviderInner({ children }: { children: React.ReactNode }) {
     dividendsLoading,
     autoDividendCount: autoDividends.length,
     refreshDividends,
+    livePrices,
+    effectiveMarketPrices,
+    pricesLoading,
+    refreshPrices,
     addTransaction,
     updateTransaction,
     deleteTransaction,

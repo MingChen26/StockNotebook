@@ -4,6 +4,7 @@ import type { DividendEvent } from './twStockApi';
 export const LOCAL_STORAGE_KEY = 'stock_notebook_db_v1';
 export const DIVIDEND_CACHE_STORAGE_KEY = 'stock_notebook_dividends_cache_v2';
 export const DRIVE_FILE_ID_STORAGE_KEY = 'stock_notebook_drive_file_id_v1';
+export const LIVE_PRICES_CACHE_KEY = 'stock_notebook_live_prices_v1';
 
 export const DEFAULT_SETTINGS: Settings = {
   defaultFeeRate: 0.001425,
@@ -120,6 +121,31 @@ export function saveSelectedDriveFileId(fileId: string): void {
     } else {
       window.localStorage.removeItem(DRIVE_FILE_ID_STORAGE_KEY);
     }
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
+export function loadLivePricesCache(): Record<string, number> {
+  if (typeof window === 'undefined') {
+    return {};
+  }
+  try {
+    const raw = window.localStorage.getItem(LIVE_PRICES_CACHE_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw) as Record<string, number>;
+    return parsed && typeof parsed === 'object' ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
+export function saveLivePricesCache(prices: Record<string, number>): void {
+  if (typeof window === 'undefined') {
+    return;
+  }
+  try {
+    window.localStorage.setItem(LIVE_PRICES_CACHE_KEY, JSON.stringify(prices));
   } catch {
     // Ignore storage quota errors
   }

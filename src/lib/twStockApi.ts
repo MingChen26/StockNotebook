@@ -25,7 +25,7 @@ interface CacheEntry<T> {
   expiresAt: number;
 }
 
-const INFO_CACHE_TTL_MS = 10 * 60 * 1000;
+const INFO_CACHE_TTL_MS = 2 * 60 * 1000;
 const DIR_CACHE_TTL_MS = 12 * 60 * 60 * 1000;
 const DIV_CACHE_TTL_MS = 30 * 60 * 1000;
 const MAX_CACHE_ENTRIES = 500;
@@ -235,13 +235,18 @@ async function lookupFromFinMind(symbol: string): Promise<StockInfoResult | null
 /**
  * Look up Taiwan stock/ETF info by symbol using TWSE MIS, TWSE/TPEx OpenAPI, and FinMind.
  */
-export async function lookupStockInfo(rawSymbol: string): Promise<StockInfoResult | null> {
+export async function lookupStockInfo(
+  rawSymbol: string,
+  bypassCache = false,
+): Promise<StockInfoResult | null> {
   const symbol = rawSymbol.trim().toUpperCase();
   if (!symbol) return null;
 
-  const cached = stockInfoCache.get(symbol);
-  if (cached && cached.expiresAt > Date.now()) {
-    return cached.value;
+  if (!bypassCache) {
+    const cached = stockInfoCache.get(symbol);
+    if (cached && cached.expiresAt > Date.now()) {
+      return cached.value;
+    }
   }
 
   let result = await lookupFromTwseMis(symbol);

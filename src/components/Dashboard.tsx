@@ -38,6 +38,9 @@ export function Dashboard({ onOpenAddModal, onSelectSymbol }: DashboardProps) {
     dividendsLoading,
     autoDividendCount,
     refreshDividends,
+    effectiveMarketPrices,
+    pricesLoading,
+    refreshPrices,
     updateMarketPrice,
     loadSampleData,
   } = useNotebook();
@@ -438,6 +441,18 @@ export function Dashboard({ onOpenAddModal, onSelectSymbol }: DashboardProps) {
               <div className="flex flex-wrap items-center gap-2">
                 <button
                   type="button"
+                  onClick={() => void refreshPrices()}
+                  disabled={pricesLoading}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-blue-200 bg-blue-50 px-3 py-1.5 text-xs font-semibold text-blue-800 hover:bg-blue-100 disabled:opacity-60"
+                  title="點擊向證交所/櫃買中心查詢最新成交價"
+                >
+                  <RefreshCw
+                    className={`h-3.5 w-3.5 text-blue-600 ${pricesLoading ? 'animate-spin' : ''}`}
+                  />
+                  {pricesLoading ? '更新現價中...' : '更新即時現價'}
+                </button>
+                <button
+                  type="button"
                   onClick={() => void refreshDividends()}
                   disabled={dividendsLoading}
                   className="inline-flex items-center gap-1.5 rounded-lg border border-amber-200 bg-amber-50 px-3 py-1.5 text-xs font-semibold text-amber-800 hover:bg-amber-100 disabled:opacity-60"
@@ -520,7 +535,7 @@ export function Dashboard({ onOpenAddModal, onSelectSymbol }: DashboardProps) {
                           type="number"
                           step="0.01"
                           min="0"
-                          value={db.marketPrices[h.symbol] ?? (h.currentPrice || '')}
+                          value={effectiveMarketPrices[h.symbol] ?? (h.currentPrice || '')}
                           placeholder={h.lastTradePrice ? String(h.lastTradePrice) : '0'}
                           onChange={(e) => {
                             const val = parseFloat(e.target.value);

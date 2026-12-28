@@ -19,7 +19,8 @@ export async function GET(request: NextRequest) {
     return NextResponse.json({ error: '股票代號格式無效' }, { status: 400 });
   }
 
-  const info = await lookupStockInfo(symbol);
+  const refresh = request.nextUrl.searchParams.get('refresh') === '1';
+  const info = await lookupStockInfo(symbol, refresh);
   if (!info) {
     return NextResponse.json({ error: '查無此股票代號' }, { status: 404 });
   }
