@@ -55,7 +55,7 @@ const providers = isGoogleAuthConfigured()
         clientSecret: process.env.GOOGLE_CLIENT_SECRET as string,
         authorization: {
           params: {
-            scope: 'openid email profile https://www.googleapis.com/auth/drive.appdata',
+            scope: 'openid email profile https://www.googleapis.com/auth/drive',
             access_type: 'offline',
             prompt: 'consent',
             response_type: 'code',

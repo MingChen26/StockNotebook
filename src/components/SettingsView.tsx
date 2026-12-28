@@ -2,7 +2,7 @@
 
 import React, { useEffect, useState } from 'react';
 import { signIn } from 'next-auth/react';
-import { Save, RotateCcw, Cloud, RefreshCw, Sparkles, Trash2, Check } from 'lucide-react';
+import { Save, RotateCcw, Cloud, RefreshCw, Sparkles, Trash2, Check, ExternalLink } from 'lucide-react';
 import { calculateFee, calculateTax } from '@/lib/calculator';
 import { formatCurrency } from '@/lib/format';
 import { DEFAULT_SETTINGS } from '@/lib/storage';
@@ -20,6 +20,10 @@ export function SettingsView() {
     isAuthenticated,
     userEmail,
     conflictRemoteDb,
+    customDriveFileId,
+    activeDriveFileId,
+    activeDriveFileName,
+    updateCustomDriveFileId,
     syncNow,
     resolveConflictUseRemote,
     resolveConflictUseLocal,
@@ -28,12 +32,17 @@ export function SettingsView() {
   } = useNotebook();
 
   const [form, setForm] = useState<Settings>(db.settings);
+  const [driveFileInput, setDriveFileInput] = useState(customDriveFileId);
   const [savedNotice, setSavedNotice] = useState(false);
   const [confirmClear, setConfirmClear] = useState(false);
 
   useEffect(() => {
     setForm(db.settings);
   }, [db.settings]);
+
+  useEffect(() => {
+    setDriveFileInput(customDriveFileId);
+  }, [customDriveFileId]);
 
   const handleSave = (e: React.FormEvent) => {
     e.preventDefault();
@@ -207,13 +216,57 @@ export function SettingsView() {
             </div>
             <div>
               <h2 className="text-base font-bold text-slate-900">
-                Google Drive 雲端同步 (appDataFolder)
+                Google Drive 雲端同步（支援指定檔案）
               </h2>
               <p className="mt-0.5 text-xs text-slate-500">
-                直接將 `stock_notebook_db.json` 加密儲存於您的 Google 雲端硬碟專屬應用程式空間，不經第三方資料庫。
+                可指定您 Google 雲端硬碟中的任意 JSON 檔案（貼上分享連結或 File ID），未指定時預設讀寫根目錄的 `stock_notebook_db.json`。
               </p>
             </div>
           </div>
+        </div>
+
+        {/* Specify Google Drive File */}
+        <div className="mt-4 rounded-xl border border-slate-200 bg-white p-4">
+          <label className="mb-1.5 block text-xs font-semibold text-slate-700">
+            指定 Google Drive 檔案網址或 File ID（選填）
+          </label>
+          <div className="flex flex-wrap gap-2">
+            <input
+              type="text"
+              value={driveFileInput}
+              onChange={(e) => setDriveFileInput(e.target.value)}
+              placeholder="例如：https://drive.google.com/file/d/1AbC.../view 或直接輸入 File ID"
+              className="min-w-[240px] flex-1 rounded-lg border border-slate-300 px-3 py-1.5 text-xs text-slate-900 focus:border-blue-500 focus:outline-none focus:ring-1 focus:ring-blue-500"
+            />
+            <button
+              type="button"
+              onClick={() => void updateCustomDriveFileId(driveFileInput)}
+              disabled={syncStatus === 'syncing'}
+              className="rounded-lg bg-slate-900 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-slate-800 disabled:opacity-50"
+            >
+              套用並同步
+            </button>
+          </div>
+          {activeDriveFileId && (
+            <div className="mt-2 flex flex-wrap items-center gap-2 text-xs text-slate-600">
+              <span>
+                目前同步檔案：
+                <span className="font-semibold text-slate-900">
+                  {activeDriveFileName || '指定檔案'}
+                </span>{' '}
+                (<code className="rounded bg-slate-100 px-1 py-0.5">{activeDriveFileId}</code>)
+              </span>
+              <a
+                href={`https://drive.google.com/file/d/${encodeURIComponent(activeDriveFileId)}/view`}
+                target="_blank"
+                rel="noreferrer"
+                className="inline-flex items-center gap-1 font-medium text-blue-600 hover:underline"
+              >
+                開啟檔案
+                <ExternalLink className="h-3 w-3" />
+              </a>
+            </div>
+          )}
         </div>
 
         <div className="mt-4 rounded-xl border border-slate-200 bg-slate-50 p-4 text-sm">

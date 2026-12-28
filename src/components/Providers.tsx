@@ -18,8 +18,10 @@ import {
   createEmptyDB,
   createSampleDB,
   DEFAULT_SETTINGS,
+  loadCustomDriveFileId,
   loadDividendCache,
   loadLocalDB,
+  saveCustomDriveFileId,
   saveDividendCache,
   saveLocalDB,
 } from '@/lib/storage';
@@ -44,6 +46,10 @@ interface NotebookContextValue {
   isAuthenticated: boolean;
   userEmail: string | null;
   conflictRemoteDb: StockNotebookDB | null;
+  customDriveFileId: string;
+  activeDriveFileId: string | null;
+  activeDriveFileName: string | null;
+  updateCustomDriveFileId: (input: string) => Promise<void>;
   dividendsLoading: boolean;
   autoDividendCount: number;
   refreshDividends: () => Promise<void>;
@@ -80,7 +86,9 @@ function NotebookProviderInner({ children }: { children: React.ReactNode }) {
   const [syncStatus, setSyncStatus] = useState<SyncStatus>('local');
   const [syncError, setSyncError] = useState<string | null>(null);
   const [lastSyncedAt, setLastSyncedAt] = useState<string | null>(null);
+  const [customDriveFileId, setCustomDriveFileId] = useState<string>('');
   const [driveFileId, setDriveFileId] = useState<string | null>(null);
+  const [driveFileName, setDriveFileName] = useState<string | null>(null);
   const [conflictRemoteDb, setConflictRemoteDb] = useState<StockNotebookDB | null>(null);
   const [dividendsBySymbol, setDividendsBySymbol] = useState<Record<string, DividendEvent[]>>({});
   const [dividendsLoading, setDividendsLoading] = useState(false);
@@ -96,6 +104,7 @@ function NotebookProviderInner({ children }: { children: React.ReactNode }) {
     setDb(loaded);
     const cachedDividends = loadDividendCache();
     setDividendsBySymbol(cachedDividends);
+    setCustomDriveFileId(loadCustomDriveFileId());
     setHydrated(true);
 
     fetch('/api/config')
@@ -119,7 +128,7 @@ function NotebookProviderInner({ children }: { children: React.ReactNode }) {
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
             data: nextDb,
-            fileId: driveFileId,
+            fileId: customDriveFileId || driveFileId,
             lastSyncedAt,
             force,
           }),
@@ -129,9 +138,11 @@ function NotebookProviderInner({ children }: { children: React.ReactNode }) {
           const conflict = (await res.json()) as {
             remoteData: StockNotebookDB;
             fileId?: string;
+            fileName?: string;
           };
           setConflictRemoteDb(conflict.remoteData);
           if (conflict.fileId) setDriveFileId(conflict.fileId);
+          if (conflict.fileName) setDriveFileName(conflict.fileName);
           setSyncStatus('conflict');
           setSyncError('雲端資料較新，請選擇要保留的版本');
           return;
@@ -142,8 +153,13 @@ function NotebookProviderInner({ children }: { children: React.ReactNode }) {
           throw new Error(err.error || '同步失敗');
         }
 
-        const saved = (await res.json()) as { fileId: string; updatedAt: string };
+        const saved = (await res.json()) as {
+          fileId: string;
+          fileName?: string;
+          updatedAt: string;
+        };
         setDriveFileId(saved.fileId);
+        if (saved.fileName) setDriveFileName(saved.fileName);
         setLastSyncedAt(saved.updatedAt);
         setConflictRemoteDb(null);
         setSyncStatus('synced');
@@ -152,41 +168,38 @@ function NotebookProviderInner({ children }: { children: React.ReactNode }) {
         setSyncError(err instanceof Error ? err.message : '雲端同步失敗');
       }
     },
-    [driveFileId, isAuthenticated, lastSyncedAt],
+    [customDriveFileId, driveFileId, isAuthenticated, lastSyncedAt],
   );
 
-  // Pull from Google Drive once on sign-in
-  useEffect(() => {
-    if (!hydrated) return;
-    if (!isAuthenticated) {
-      initialDrivePullDone.current = false;
-      setSyncStatus('local');
-      return;
-    }
-    if (initialDrivePullDone.current) return;
-    initialDrivePullDone.current = true;
-
-    const pull = async () => {
+  const pullFromDrive = useCallback(
+    async (overrideFileId?: string) => {
+      if (!isAuthenticated) return;
       setSyncStatus('syncing');
       setSyncError(null);
       try {
-        const res = await fetch('/api/drive/sync');
+        const targetFileId =
+          overrideFileId !== undefined ? overrideFileId : customDriveFileId;
+        const query = targetFileId
+          ? `?fileId=${encodeURIComponent(targetFileId)}`
+          : '';
+        const res = await fetch(`/api/drive/sync${query}`);
         if (!res.ok) {
           const err = (await res.json()) as { error?: string };
           throw new Error(err.error || '無法讀取 Google Drive 資料');
         }
         const payload = (await res.json()) as {
           fileId: string | null;
+          fileName?: string | null;
           data: StockNotebookDB;
         };
         setDriveFileId(payload.fileId);
+        setDriveFileName(payload.fileName ?? null);
 
         const localDb = loadLocalDB();
         const remoteCount = payload.data.transactions?.length ?? 0;
         const localCount = localDb.transactions?.length ?? 0;
 
         if (remoteCount === 0 && localCount > 0) {
-          // Local has data and Drive is fresh: upload local data
           await pushToDrive(localDb, true);
           return;
         }
@@ -217,10 +230,42 @@ function NotebookProviderInner({ children }: { children: React.ReactNode }) {
         setSyncStatus('error');
         setSyncError(err instanceof Error ? err.message : '雲端讀取失敗');
       }
-    };
+    },
+    [customDriveFileId, isAuthenticated, pushToDrive],
+  );
 
-    void pull();
-  }, [hydrated, isAuthenticated, pushToDrive]);
+  // Pull from Google Drive once on sign-in
+  useEffect(() => {
+    if (!hydrated) return;
+    if (!isAuthenticated) {
+      initialDrivePullDone.current = false;
+      setSyncStatus('local');
+      return;
+    }
+    if (initialDrivePullDone.current) return;
+    initialDrivePullDone.current = true;
+    void pullFromDrive();
+  }, [hydrated, isAuthenticated, pullFromDrive]);
+
+  const updateCustomDriveFileId = useCallback(
+    async (input: string) => {
+      const trimmed = input.trim();
+      const pathMatch = trimmed.match(/\/file\/d\/([a-zA-Z0-9_-]+)/);
+      const queryMatch = trimmed.match(/[?&]id=([a-zA-Z0-9_-]+)/);
+      const cleanId = pathMatch ? pathMatch[1] : queryMatch ? queryMatch[1] : trimmed;
+
+      setCustomDriveFileId(cleanId);
+      saveCustomDriveFileId(cleanId);
+      setDriveFileId(cleanId || null);
+      setDriveFileName(null);
+      setLastSyncedAt(null);
+
+      if (isAuthenticated) {
+        await pullFromDrive(cleanId);
+      }
+    },
+    [isAuthenticated, pullFromDrive],
+  );
 
   const commitDb = useCallback(
     (updater: (prev: StockNotebookDB) => StockNotebookDB) => {
@@ -483,6 +528,10 @@ function NotebookProviderInner({ children }: { children: React.ReactNode }) {
     isAuthenticated,
     userEmail: session?.user?.email ?? null,
     conflictRemoteDb,
+    customDriveFileId,
+    activeDriveFileId: driveFileId,
+    activeDriveFileName: driveFileName,
+    updateCustomDriveFileId,
     dividendsLoading,
     autoDividendCount: autoDividends.length,
     refreshDividends,

@@ -13,6 +13,7 @@ import {
 } from './calculator';
 import type { DividendEvent } from './twStockApi';
 import { inferAssetType } from './twStockApi';
+import { extractDriveFileId } from './googleDrive';
 import { exportTransactionsToCsv, parseTransactionsFromCsv } from './csv';
 import { DEFAULT_SETTINGS } from './storage';
 import type { Transaction } from '@/types/stock';
@@ -850,5 +851,21 @@ describe('calculateRealizedByYear', () => {
     const etfCash = auto.find((t) => t.symbol === '0056' && t.type === 'CASH_DIVIDEND');
     expect(etfCash?.cashDividend).toBe(34400);
     expect(etfCash?.tax).toBe(0);
+  });
+});
+
+describe('extractDriveFileId', () => {
+  it('extracts Drive file ID from URLs and raw IDs', () => {
+    expect(extractDriveFileId('1AbCdEfGhIjKlMnOpQrStUvWxYz')).toBe(
+      '1AbCdEfGhIjKlMnOpQrStUvWxYz',
+    );
+    expect(
+      extractDriveFileId(
+        'https://drive.google.com/file/d/1AbCdEfGhIjKlMnOpQrStUvWxYz/view?usp=sharing',
+      ),
+    ).toBe('1AbCdEfGhIjKlMnOpQrStUvWxYz');
+    expect(
+      extractDriveFileId('https://drive.google.com/open?id=1AbCdEfGhIjKlMnOpQrStUvWxYz'),
+    ).toBe('1AbCdEfGhIjKlMnOpQrStUvWxYz');
   });
 });

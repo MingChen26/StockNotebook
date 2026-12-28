@@ -5,7 +5,7 @@ import { readDbFromDrive, writeDbToDrive } from '@/lib/googleDrive';
 import { createEmptyDB } from '@/lib/storage';
 import type { StockNotebookDB } from '@/types/stock';
 
-export async function GET() {
+export async function GET(request: NextRequest) {
   const session = await getServerSession(authOptions);
   if (!session?.accessToken) {
     return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
@@ -15,16 +15,25 @@ export async function GET() {
   }
 
   try {
-    const { fileId, data } = await readDbFromDrive(session.accessToken);
+    const requestedFileId = request.nextUrl.searchParams.get('fileId');
+    const { fileId, fileName, data } = await readDbFromDrive(
+      session.accessToken,
+      requestedFileId,
+    );
     if (!data) {
       const initialDb = createEmptyDB();
-      const created = await writeDbToDrive(session.accessToken, initialDb, null);
+      const created = await writeDbToDrive(
+        session.accessToken,
+        initialDb,
+        fileId ?? requestedFileId,
+      );
       return NextResponse.json({
         fileId: created.fileId,
+        fileName: created.fileName,
         data: initialDb,
       });
     }
-    return NextResponse.json({ fileId, data });
+    return NextResponse.json({ fileId, fileName, data });
   } catch (err) {
     const message = err instanceof Error ? err.message : 'Failed to read Google Drive';
     return NextResponse.json({ error: message }, { status: 500 });
@@ -52,7 +61,7 @@ export async function PUT(request: NextRequest) {
       return NextResponse.json({ error: 'Missing database payload' }, { status: 400 });
     }
 
-    const remote = await readDbFromDrive(session.accessToken);
+    const remote = await readDbFromDrive(session.accessToken, payload.fileId);
     if (
       !payload.force &&
       remote.data?.updatedAt &&
@@ -64,6 +73,7 @@ export async function PUT(request: NextRequest) {
           error: 'Conflict detected: remote data is newer',
           remoteData: remote.data,
           fileId: remote.fileId,
+          fileName: remote.fileName,
         },
         { status: 409 },
       );

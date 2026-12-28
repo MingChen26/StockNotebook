@@ -1,6 +1,6 @@
 import type { StockNotebookDB } from '@/types/stock';
 
-const DB_FILENAME = 'stock_notebook_db.json';
+const DEFAULT_DB_FILENAME = 'stock_notebook_db.json';
 const DRIVE_FILES_URL = 'https://www.googleapis.com/drive/v3/files';
 const DRIVE_UPLOAD_URL = 'https://www.googleapis.com/upload/drive/v3/files';
 
@@ -9,11 +9,29 @@ interface DriveFileListResponse {
 }
 
 /**
- * Find the database JSON file inside the user's hidden appDataFolder.
+ * Extract a Google Drive File ID from a sharing URL or raw ID string.
  */
-export async function findDbFile(accessToken: string): Promise<string | null> {
-  const query = encodeURIComponent(`name='${DB_FILENAME}' and trashed=false`);
-  const url = `${DRIVE_FILES_URL}?spaces=appDataFolder&q=${query}&fields=files(id,name,modifiedTime)&pageSize=1`;
+export function extractDriveFileId(input: string): string {
+  const trimmed = input.trim();
+  if (!trimmed) return '';
+
+  const pathMatch = trimmed.match(/\/file\/d\/([a-zA-Z0-9_-]+)/);
+  if (pathMatch) return pathMatch[1];
+
+  const queryMatch = trimmed.match(/[?&]id=([a-zA-Z0-9_-]+)/);
+  if (queryMatch) return queryMatch[1];
+
+  return trimmed;
+}
+
+/**
+ * Search for the default database JSON file in the user's Google Drive.
+ */
+export async function findVisibleDbFile(
+  accessToken: string,
+): Promise<{ id: string; name: string } | null> {
+  const query = encodeURIComponent(`name='${DEFAULT_DB_FILENAME}' and trashed=false`);
+  const url = `${DRIVE_FILES_URL}?spaces=drive&q=${query}&fields=files(id,name,modifiedTime)&pageSize=1`;
 
   const response = await fetch(url, {
     headers: {
@@ -28,21 +46,57 @@ export async function findDbFile(accessToken: string): Promise<string | null> {
   }
 
   const json = (await response.json()) as DriveFileListResponse;
-  return json.files?.[0]?.id ?? null;
+  const first = json.files?.[0];
+  return first ? { id: first.id, name: first.name } : null;
+}
+
+async function fetchFileMetadata(
+  accessToken: string,
+  fileId: string,
+): Promise<{ id: string; name: string }> {
+  const url = `${DRIVE_FILES_URL}/${encodeURIComponent(fileId)}?fields=id,name&supportsAllDrives=true`;
+  const response = await fetch(url, {
+    headers: {
+      Authorization: `Bearer ${accessToken}`,
+    },
+    cache: 'no-store',
+  });
+
+  if (!response.ok) {
+    const detail = await response.text();
+    throw new Error(`Google Drive file lookup failed (${response.status}): ${detail}`);
+  }
+
+  return (await response.json()) as { id: string; name: string };
 }
 
 /**
- * Download and parse stock_notebook_db.json from Google Drive appDataFolder.
+ * Download and parse a specific Google Drive JSON file (or fallback to stock_notebook_db.json).
  */
 export async function readDbFromDrive(
   accessToken: string,
-): Promise<{ fileId: string | null; data: StockNotebookDB | null }> {
-  const fileId = await findDbFile(accessToken);
-  if (!fileId) {
-    return { fileId: null, data: null };
+  specifiedFileId?: string | null,
+): Promise<{ fileId: string | null; fileName: string | null; data: StockNotebookDB | null }> {
+  let targetId = specifiedFileId ? extractDriveFileId(specifiedFileId) : '';
+  if (!targetId && process.env.GOOGLE_DRIVE_FILE_ID) {
+    targetId = extractDriveFileId(process.env.GOOGLE_DRIVE_FILE_ID);
   }
 
-  const url = `${DRIVE_FILES_URL}/${encodeURIComponent(fileId)}?alt=media`;
+  let fileName: string | null = null;
+  if (targetId) {
+    const meta = await fetchFileMetadata(accessToken, targetId);
+    targetId = meta.id;
+    fileName = meta.name;
+  } else {
+    const found = await findVisibleDbFile(accessToken);
+    if (!found) {
+      return { fileId: null, fileName: null, data: null };
+    }
+    targetId = found.id;
+    fileName = found.name;
+  }
+
+  const url = `${DRIVE_FILES_URL}/${encodeURIComponent(targetId)}?alt=media&supportsAllDrives=true`;
   const response = await fetch(url, {
     headers: {
       Authorization: `Bearer ${accessToken}`,
@@ -55,25 +109,69 @@ export async function readDbFromDrive(
     throw new Error(`Google Drive read failed (${response.status}): ${detail}`);
   }
 
-  const data = (await response.json()) as StockNotebookDB;
-  return { fileId, data };
+  const text = await response.text();
+  if (!text.trim()) {
+    return { fileId: targetId, fileName, data: null };
+  }
+
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(text);
+  } catch {
+    throw new Error('指定的 Google Drive 檔案內容不是有效的 JSON 格式');
+  }
+
+  return { fileId: targetId, fileName, data: parsed as StockNotebookDB };
 }
 
 /**
- * Create or update stock_notebook_db.json in Google Drive appDataFolder via multipart upload.
+ * Write StockNotebookDB JSON to a specific Google Drive file (preserving its name/folder),
+ * or create stock_notebook_db.json in Drive root if no fileId is specified.
  */
 export async function writeDbToDrive(
   accessToken: string,
   db: StockNotebookDB,
   existingFileId?: string | null,
-): Promise<{ fileId: string; updatedAt: string }> {
-  const fileId = existingFileId ?? (await findDbFile(accessToken));
+): Promise<{ fileId: string; fileName: string; updatedAt: string }> {
+  let targetId = existingFileId ? extractDriveFileId(existingFileId) : '';
+  if (!targetId && process.env.GOOGLE_DRIVE_FILE_ID) {
+    targetId = extractDriveFileId(process.env.GOOGLE_DRIVE_FILE_ID);
+  }
+  if (!targetId) {
+    const found = await findVisibleDbFile(accessToken);
+    targetId = found?.id ?? '';
+  }
+
+  const jsonBody = JSON.stringify(db, null, 2);
+
+  if (targetId) {
+    const url = `${DRIVE_UPLOAD_URL}/${encodeURIComponent(
+      targetId,
+    )}?uploadType=media&fields=id,name&supportsAllDrives=true`;
+    const response = await fetch(url, {
+      method: 'PATCH',
+      headers: {
+        Authorization: `Bearer ${accessToken}`,
+        'Content-Type': 'application/json; charset=UTF-8',
+      },
+      body: jsonBody,
+    });
+
+    if (!response.ok) {
+      const detail = await response.text();
+      throw new Error(`Google Drive write failed (${response.status}): ${detail}`);
+    }
+
+    const saved = (await response.json()) as { id: string; name?: string };
+    return {
+      fileId: saved.id,
+      fileName: saved.name ?? DEFAULT_DB_FILENAME,
+      updatedAt: db.updatedAt,
+    };
+  }
+
   const boundary = `stock_notebook_boundary_${Date.now()}`;
-
-  const metadata = fileId
-    ? { name: DB_FILENAME, mimeType: 'application/json' }
-    : { name: DB_FILENAME, parents: ['appDataFolder'], mimeType: 'application/json' };
-
+  const metadata = { name: DEFAULT_DB_FILENAME, mimeType: 'application/json' };
   const body = [
     `--${boundary}`,
     'Content-Type: application/json; charset=UTF-8',
@@ -82,16 +180,12 @@ export async function writeDbToDrive(
     `--${boundary}`,
     'Content-Type: application/json; charset=UTF-8',
     '',
-    JSON.stringify(db),
+    jsonBody,
     `--${boundary}--`,
   ].join('\r\n');
 
-  const url = fileId
-    ? `${DRIVE_UPLOAD_URL}/${encodeURIComponent(fileId)}?uploadType=multipart&fields=id`
-    : `${DRIVE_UPLOAD_URL}?uploadType=multipart&fields=id`;
-
-  const response = await fetch(url, {
-    method: fileId ? 'PATCH' : 'POST',
+  const response = await fetch(`${DRIVE_UPLOAD_URL}?uploadType=multipart&fields=id,name`, {
+    method: 'POST',
     headers: {
       Authorization: `Bearer ${accessToken}`,
       'Content-Type': `multipart/related; boundary=${boundary}`,
@@ -101,12 +195,13 @@ export async function writeDbToDrive(
 
   if (!response.ok) {
     const detail = await response.text();
-    throw new Error(`Google Drive write failed (${response.status}): ${detail}`);
+    throw new Error(`Google Drive create failed (${response.status}): ${detail}`);
   }
 
-  const saved = (await response.json()) as { id: string };
+  const saved = (await response.json()) as { id: string; name?: string };
   return {
     fileId: saved.id,
+    fileName: saved.name ?? DEFAULT_DB_FILENAME,
     updatedAt: db.updatedAt,
   };
 }

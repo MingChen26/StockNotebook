@@ -35,11 +35,12 @@ GOOGLE_CLIENT_ID=your-google-client-id.apps.googleusercontent.com
 GOOGLE_CLIENT_SECRET=your-google-client-secret
 NEXTAUTH_URL=http://localhost:3000
 NEXTAUTH_SECRET=your-generated-random-secret
+GOOGLE_DRIVE_FILE_ID=
 ```
 
 2. 於 Google Cloud Console 啟用 **Google Drive API**，並在 OAuth 2.0 用戶端設定：
    - 已授權的 JavaScript 來源：`http://localhost:3000`、`https://your-app.vercel.app`
    - 已授權的重新導向 URI：`http://localhost:3000/api/auth/callback/google`、`https://your-app.vercel.app/api/auth/callback/google`
-   - OAuth 同意畫面加入 Scope：`https://www.googleapis.com/auth/drive.appdata`
+   - OAuth 同意畫面加入 Scope：`https://www.googleapis.com/auth/drive`（可讀寫您在設定頁或 `GOOGLE_DRIVE_FILE_ID` 指定的 Google Drive 檔案）
 
 3. 推送至 GitHub 後於 Vercel 匯入專案並設定相同的 Environment Variables 即可自動部署。
