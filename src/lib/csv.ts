@@ -39,8 +39,11 @@ function generateId(): string {
   return `tx-${Date.now()}-${Math.random().toString(36).slice(2, 9)}`;
 }
 
-function escapeCsvCell(value: string | number): string {
-  const str = String(value ?? '');
+function escapeCsvCell(value: string | number, allowFormula = false): string {
+  let str = String(value ?? '');
+  if (!allowFormula && /^[=+\-@\t\r]/.test(str)) {
+    str = `'${str}`;
+  }
   if (str.includes(',') || str.includes('"') || str.includes('\n') || str.includes('\r')) {
     return `"${str.replace(/"/g, '""')}"`;
   }
@@ -68,7 +71,7 @@ export function exportTransactionsToCsv(transactions: Transaction[]): string {
     const row = [
       escapeCsvCell(tx.id),
       escapeCsvCell(tx.date),
-      escapeCsvCell(formatSymbolForExcelCsv(tx.symbol)),
+      escapeCsvCell(formatSymbolForExcelCsv(tx.symbol), true),
       escapeCsvCell(tx.name),
       escapeCsvCell(tx.assetType),
       escapeCsvCell(tx.type),

@@ -6,6 +6,15 @@ export function isGoogleAuthConfigured(): boolean {
   return Boolean(process.env.GOOGLE_CLIENT_ID && process.env.GOOGLE_CLIENT_SECRET);
 }
 
+export function getAuthSecret(): string | undefined {
+  return (
+    process.env.NEXTAUTH_SECRET ||
+    (process.env.NODE_ENV !== 'production'
+      ? 'stock-notebook-local-dev-fallback-secret'
+      : undefined)
+  );
+}
+
 async function refreshAccessToken(token: JWT): Promise<JWT> {
   try {
     if (!token.refreshToken || !process.env.GOOGLE_CLIENT_ID || !process.env.GOOGLE_CLIENT_SECRET) {
@@ -67,7 +76,7 @@ const providers = isGoogleAuthConfigured()
 
 export const authOptions: NextAuthOptions = {
   providers,
-  secret: process.env.NEXTAUTH_SECRET || 'stock-notebook-local-dev-fallback-secret',
+  secret: getAuthSecret(),
   session: {
     strategy: 'jwt',
   },
@@ -90,7 +99,6 @@ export const authOptions: NextAuthOptions = {
       return refreshAccessToken(token);
     },
     async session({ session, token }) {
-      session.accessToken = token.accessToken;
       session.error = token.error;
       return session;
     },

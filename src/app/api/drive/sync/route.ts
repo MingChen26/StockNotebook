@@ -1,29 +1,39 @@
-import { getServerSession } from 'next-auth';
+import { getToken } from 'next-auth/jwt';
 import { NextRequest, NextResponse } from 'next/server';
-import { authOptions } from '@/lib/auth';
+import { getAuthSecret } from '@/lib/auth';
 import { readDbFromDrive, writeDbToDrive } from '@/lib/googleDrive';
 import { createEmptyDB } from '@/lib/storage';
 import type { StockNotebookDB } from '@/types/stock';
 
+function isValidDbPayload(data: unknown): data is StockNotebookDB {
+  if (!data || typeof data !== 'object' || Array.isArray(data)) return false;
+  const candidate = data as Partial<StockNotebookDB>;
+  return (
+    Array.isArray(candidate.transactions) &&
+    typeof candidate.updatedAt === 'string' &&
+    candidate.updatedAt.length > 0
+  );
+}
+
 export async function GET(request: NextRequest) {
-  const session = await getServerSession(authOptions);
-  if (!session?.accessToken) {
+  const token = await getToken({ req: request, secret: getAuthSecret() });
+  if (!token?.accessToken) {
     return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
   }
-  if (session.error) {
-    return NextResponse.json({ error: session.error }, { status: 401 });
+  if (token.error) {
+    return NextResponse.json({ error: token.error }, { status: 401 });
   }
 
   try {
     const requestedFileId = request.nextUrl.searchParams.get('fileId');
     const { fileId, fileName, data } = await readDbFromDrive(
-      session.accessToken,
+      token.accessToken,
       requestedFileId,
     );
     if (!data) {
       const initialDb = createEmptyDB();
       const created = await writeDbToDrive(
-        session.accessToken,
+        token.accessToken,
         initialDb,
         fileId ?? requestedFileId,
       );
@@ -41,27 +51,27 @@ export async function GET(request: NextRequest) {
 }
 
 export async function PUT(request: NextRequest) {
-  const session = await getServerSession(authOptions);
-  if (!session?.accessToken) {
+  const token = await getToken({ req: request, secret: getAuthSecret() });
+  if (!token?.accessToken) {
     return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
   }
-  if (session.error) {
-    return NextResponse.json({ error: session.error }, { status: 401 });
+  if (token.error) {
+    return NextResponse.json({ error: token.error }, { status: 401 });
   }
 
   try {
     const payload = (await request.json()) as {
-      data?: StockNotebookDB;
+      data?: unknown;
       fileId?: string | null;
       lastSyncedAt?: string | null;
       force?: boolean;
     };
 
-    if (!payload.data) {
-      return NextResponse.json({ error: 'Missing database payload' }, { status: 400 });
+    if (!isValidDbPayload(payload.data)) {
+      return NextResponse.json({ error: 'Invalid database payload' }, { status: 400 });
     }
 
-    const remote = await readDbFromDrive(session.accessToken, payload.fileId);
+    const remote = await readDbFromDrive(token.accessToken, payload.fileId);
     if (
       !payload.force &&
       remote.data?.updatedAt &&
@@ -80,7 +90,7 @@ export async function PUT(request: NextRequest) {
     }
 
     const saved = await writeDbToDrive(
-      session.accessToken,
+      token.accessToken,
       payload.data,
       remote.fileId ?? payload.fileId ?? null,
     );

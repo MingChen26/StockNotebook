@@ -13,7 +13,7 @@ import { useNotebook } from '@/components/Providers';
 import type { HoldingSummary, Transaction } from '@/types/stock';
 
 export default function HomePage() {
-  const { authReady, googleAuthConfigured, isAuthenticated } = useNotebook();
+  const { authReady, authError, googleAuthConfigured, isAuthenticated } = useNotebook();
   const [activeTab, setActiveTab] = useState<ActiveTab>('dashboard');
   const [isTxModalOpen, setIsTxModalOpen] = useState(false);
   const [editingTransaction, setEditingTransaction] = useState<Transaction | null>(null);
@@ -53,6 +53,11 @@ export default function HomePage() {
           <p className="mt-4 text-sm text-slate-600">
             請先登入您的 Google 帳號，以安全讀取並同步您的 Google Drive 投資紀錄。
           </p>
+          {authError && (
+            <div className="mt-4 rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-xs font-medium text-amber-800">
+              Google 登入授權已過期，請重新登入以繼續同步雲端資料。
+            </div>
+          )}
           <button
             type="button"
             onClick={() => void signIn('google')}

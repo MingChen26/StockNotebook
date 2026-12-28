@@ -44,6 +44,7 @@ interface NotebookContextValue {
   lastSyncedAt: string | null;
   googleAuthConfigured: boolean;
   authReady: boolean;
+  authError: string | null;
   isAuthenticated: boolean;
   userEmail: string | null;
   conflictRemoteDb: StockNotebookDB | null;
@@ -99,7 +100,10 @@ function NotebookProviderInner({ children }: { children: React.ReactNode }) {
   const syncTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const initialDrivePullDone = useRef(false);
 
-  const isAuthenticated = sessionStatus === 'authenticated' && Boolean(session?.user);
+  const isAuthenticated =
+    sessionStatus === 'authenticated' &&
+    Boolean(session?.user) &&
+    !session?.error;
 
   useEffect(() => {
     const loaded = loadLocalDB();
@@ -123,17 +127,25 @@ function NotebookProviderInner({ children }: { children: React.ReactNode }) {
   }, []);
 
   const pushToDrive = useCallback(
-    async (nextDb: StockNotebookDB, force = false) => {
+    async (
+      nextDb: StockNotebookDB,
+      force = false,
+      overrideFileId?: string | null,
+    ) => {
       if (!isAuthenticated) return;
       setSyncStatus('syncing');
       setSyncError(null);
       try {
+        const targetFileId =
+          overrideFileId !== undefined
+            ? overrideFileId
+            : customDriveFileId || driveFileId;
         const res = await fetch('/api/drive/sync', {
           method: 'PUT',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
             data: nextDb,
-            fileId: customDriveFileId || driveFileId,
+            fileId: targetFileId,
             lastSyncedAt,
             force,
           }),
@@ -205,7 +217,7 @@ function NotebookProviderInner({ children }: { children: React.ReactNode }) {
         const localCount = localDb.transactions?.length ?? 0;
 
         if (remoteCount === 0 && localCount > 0) {
-          await pushToDrive(localDb, true);
+          await pushToDrive(localDb, true, payload.fileId ?? (targetFileId || null));
           return;
         }
 
@@ -533,6 +545,7 @@ function NotebookProviderInner({ children }: { children: React.ReactNode }) {
     lastSyncedAt,
     googleAuthConfigured,
     authReady,
+    authError: session?.error ?? null,
     isAuthenticated,
     userEmail: session?.user?.email ?? null,
     conflictRemoteDb,

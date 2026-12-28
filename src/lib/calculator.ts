@@ -1031,3 +1031,45 @@ export function calculateRealizedByYear(
 
   return { holdings, summary };
 }
+
+/**
+ * Verify that all SELL transactions for a symbol remain valid (never exceed running shares)
+ * across the chronological timeline.
+ */
+export function validateSymbolTimeline(
+  transactions: Transaction[],
+  symbol: string,
+): { valid: boolean; errorMessage?: string } {
+  const cleanSymbol = symbol.trim().toUpperCase();
+  if (!cleanSymbol) return { valid: true };
+
+  const timeline = transactions
+    .filter(
+      (tx) =>
+        tx.symbol.trim().toUpperCase() === cleanSymbol &&
+        tx.type !== 'CASH_DIVIDEND',
+    )
+    .slice()
+    .sort((a, b) => {
+      const dateCmp = a.date.localeCompare(b.date);
+      if (dateCmp !== 0) return dateCmp;
+      return TYPE_SORT_ORDER[a.type] - TYPE_SORT_ORDER[b.type];
+    });
+
+  let runningShares = 0;
+  for (const tx of timeline) {
+    if (tx.type === 'BUY' || tx.type === 'STOCK_DIVIDEND') {
+      runningShares += tx.shares;
+    } else if (tx.type === 'SELL') {
+      if (tx.shares > runningShares) {
+        return {
+          valid: false,
+          errorMessage: `此變更會導致 ${tx.date} 的賣出紀錄超出當時持有股數`,
+        };
+      }
+      runningShares -= tx.shares;
+    }
+  }
+
+  return { valid: true };
+}

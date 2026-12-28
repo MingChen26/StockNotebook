@@ -10,9 +10,10 @@ import {
   generateAutoDividendTransactions,
   getHeldSharesOnDate,
   validateSellTransaction,
+  validateSymbolTimeline,
 } from './calculator';
 import type { DividendEvent } from './twStockApi';
-import { inferAssetType } from './twStockApi';
+import { inferAssetType, isValidStockSymbol } from './twStockApi';
 import { extractDriveFileId } from './googleDrive';
 import { exportTransactionsToCsv, parseTransactionsFromCsv } from './csv';
 import { DEFAULT_SETTINGS } from './storage';
@@ -867,5 +868,75 @@ describe('extractDriveFileId', () => {
     expect(
       extractDriveFileId('https://drive.google.com/open?id=1AbCdEfGhIjKlMnOpQrStUvWxYz'),
     ).toBe('1AbCdEfGhIjKlMnOpQrStUvWxYz');
+  });
+});
+
+describe('security & timeline integrity', () => {
+  it('validates Taiwan stock symbol format', () => {
+    expect(isValidStockSymbol('2330')).toBe(true);
+    expect(isValidStockSymbol('00679B')).toBe(true);
+    expect(isValidStockSymbol('2330;DROP')).toBe(false);
+    expect(isValidStockSymbol('12')).toBe(false);
+  });
+
+  it('neutralizes Excel formula injection in CSV export for note and name', () => {
+    const txs: Transaction[] = [
+      {
+        id: 'csv-sec-1',
+        date: '2026-05-01',
+        symbol: '0050',
+        name: '=HYPERLINK("http://evil.com")',
+        assetType: 'ETF',
+        type: 'BUY',
+        price: 100,
+        shares: 1000,
+        fee: 42,
+        tax: 0,
+        cashDividend: 0,
+        note: '+CMD|calc',
+      },
+    ];
+    const csv = exportTransactionsToCsv(txs);
+    expect(csv).toContain('"=""0050"""');
+    expect(csv).toContain("'=HYPERLINK");
+    expect(csv).toContain("'+CMD|calc");
+  });
+
+  it('detects oversell when a buy transaction is removed or reduced in timeline', () => {
+    const txs: Transaction[] = [
+      {
+        id: 'b1',
+        date: '2026-01-10',
+        symbol: '2330',
+        name: '台積電',
+        assetType: 'STOCK',
+        type: 'BUY',
+        price: 1000,
+        shares: 1000,
+        fee: 427,
+        tax: 0,
+        cashDividend: 0,
+        note: '',
+      },
+      {
+        id: 's1',
+        date: '2026-05-01',
+        symbol: '2330',
+        name: '台積電',
+        assetType: 'STOCK',
+        type: 'SELL',
+        price: 1100,
+        shares: 800,
+        fee: 264,
+        tax: 2640,
+        cashDividend: 0,
+        note: '',
+      },
+    ];
+    expect(validateSymbolTimeline(txs, '2330').valid).toBe(true);
+    const reduced = txs.map((t) => (t.id === 'b1' ? { ...t, shares: 500 } : t));
+    expect(validateSymbolTimeline(reduced, '2330').valid).toBe(false);
+    const deleted = txs.filter((t) => t.id !== 'b1');
+    expect(validateSymbolTimeline(deleted, '2330').valid).toBe(false);
   });
 });

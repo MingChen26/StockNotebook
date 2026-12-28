@@ -10,7 +10,7 @@ import {
   FileJson,
   FileSpreadsheet,
 } from 'lucide-react';
-import { isAutoDividendId } from '@/lib/calculator';
+import { isAutoDividendId, validateSymbolTimeline } from '@/lib/calculator';
 import {
   exportTransactionsToCsv,
   parseDatabaseJson,
@@ -50,7 +50,7 @@ function triggerDownload(filename: string, content: string, mimeType: string) {
 }
 
 export function HistoryLedger({ onEditTransaction }: HistoryLedgerProps) {
-  const { db, portfolio, deleteTransaction, importData } = useNotebook();
+  const { db, allTransactions, portfolio, deleteTransaction, importData } = useNotebook();
   const [keyword, setKeyword] = useState('');
   const [typeFilter, setTypeFilter] = useState<string>('ALL');
   const [yearFilter, setYearFilter] = useState<string>('ALL');
@@ -330,6 +330,25 @@ export function HistoryLedger({ onEditTransaction }: HistoryLedgerProps) {
                           <button
                             type="button"
                             onClick={() => {
+                              if (tx.type === 'BUY' || tx.type === 'STOCK_DIVIDEND') {
+                                const simulated = allTransactions.filter(
+                                  (item) => item.id !== tx.id,
+                                );
+                                const check = validateSymbolTimeline(
+                                  simulated,
+                                  tx.symbol,
+                                );
+                                if (!check.valid) {
+                                  setImportFeedback({
+                                    kind: 'error',
+                                    message:
+                                      check.errorMessage ??
+                                      '無法刪除：會導致後續賣出紀錄超出持有股數',
+                                  });
+                                  setConfirmDeleteId(null);
+                                  return;
+                                }
+                              }
                               deleteTransaction(tx.id);
                               setConfirmDeleteId(null);
                             }}

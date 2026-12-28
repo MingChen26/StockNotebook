@@ -28,10 +28,32 @@ interface CacheEntry<T> {
 const INFO_CACHE_TTL_MS = 10 * 60 * 1000;
 const DIR_CACHE_TTL_MS = 12 * 60 * 60 * 1000;
 const DIV_CACHE_TTL_MS = 30 * 60 * 1000;
+const MAX_CACHE_ENTRIES = 500;
 
 const stockInfoCache = new Map<string, CacheEntry<StockInfoResult | null>>();
 const dividendCache = new Map<string, CacheEntry<DividendEvent[]>>();
 let directoryCache: CacheEntry<Map<string, StockInfoResult>> | null = null;
+
+function setBoundedCache<T>(
+  cache: Map<string, CacheEntry<T>>,
+  key: string,
+  entry: CacheEntry<T>,
+): void {
+  if (cache.size >= MAX_CACHE_ENTRIES && !cache.has(key)) {
+    const oldestKey = cache.keys().next().value;
+    if (oldestKey !== undefined) {
+      cache.delete(oldestKey);
+    }
+  }
+  cache.set(key, entry);
+}
+
+/**
+ * Validate Taiwan stock/ETF symbol format (4-8 alphanumeric characters).
+ */
+export function isValidStockSymbol(symbol: string): boolean {
+  return /^[A-Z0-9]{4,8}$/.test(symbol.trim().toUpperCase());
+}
 
 /**
  * Infer Taiwan market asset type from stock symbol and name.
@@ -233,7 +255,7 @@ export async function lookupStockInfo(rawSymbol: string): Promise<StockInfoResul
     result = await lookupFromFinMind(symbol);
   }
 
-  stockInfoCache.set(symbol, {
+  setBoundedCache(stockInfoCache, symbol, {
     value: result,
     expiresAt: Date.now() + INFO_CACHE_TTL_MS,
   });
@@ -454,7 +476,7 @@ export async function fetchStockDividends(rawSymbol: string): Promise<DividendEv
     }));
   }
 
-  dividendCache.set(symbol, {
+  setBoundedCache(dividendCache, symbol, {
     value: events,
     expiresAt: Date.now() + DIV_CACHE_TTL_MS,
   });

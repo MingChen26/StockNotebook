@@ -6,6 +6,7 @@ import {
   calculateFee,
   calculateTax,
   validateSellTransaction,
+  validateSymbolTimeline,
 } from '@/lib/calculator';
 import { formatCurrency } from '@/lib/format';
 import type { StockInfoResult } from '@/lib/twStockApi';
@@ -292,7 +293,20 @@ export function TransactionModal({
     };
 
     if (editingTransaction) {
-      updateTransaction({ ...payload, id: editingTransaction.id });
+      const updatedTx = { ...payload, id: editingTransaction.id };
+      if (type === 'BUY' || type === 'STOCK_DIVIDEND') {
+        const simulated = allTransactions.map((item) =>
+          item.id === editingTransaction.id ? updatedTx : item,
+        );
+        const timelineCheck = validateSymbolTimeline(simulated, cleanSymbol);
+        if (!timelineCheck.valid) {
+          setError(
+            timelineCheck.errorMessage ?? '此修改會導致後續賣出紀錄超出持有股數',
+          );
+          return;
+        }
+      }
+      updateTransaction(updatedTx);
     } else {
       addTransaction(payload);
     }
