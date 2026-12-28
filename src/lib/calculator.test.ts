@@ -14,7 +14,11 @@ import {
 } from './calculator';
 import type { DividendEvent } from './twStockApi';
 import { inferAssetType, isValidStockSymbol } from './twStockApi';
-import { extractDriveFileId } from './googleDrive';
+import {
+  assertAllowedDriveFileId,
+  DriveFileAccessError,
+  extractDriveFileId,
+} from './googleDrive';
 import { exportTransactionsToCsv, parseTransactionsFromCsv } from './csv';
 import { DEFAULT_SETTINGS } from './storage';
 import type { Transaction } from '@/types/stock';
@@ -938,5 +942,19 @@ describe('security & timeline integrity', () => {
     expect(validateSymbolTimeline(reduced, '2330').valid).toBe(false);
     const deleted = txs.filter((t) => t.id !== 'b1');
     expect(validateSymbolTimeline(deleted, '2330').valid).toBe(false);
+  });
+
+  it('restricts Drive access strictly to configured GOOGLE_DRIVE_FILE_ID', () => {
+    expect(() => assertAllowedDriveFileId(null, '')).toThrow(DriveFileAccessError);
+    expect(assertAllowedDriveFileId(null, '1AllowedFileId123')).toBe('1AllowedFileId123');
+    expect(
+      assertAllowedDriveFileId(
+        'https://drive.google.com/file/d/1AllowedFileId123/view',
+        '1AllowedFileId123',
+      ),
+    ).toBe('1AllowedFileId123');
+    expect(() =>
+      assertAllowedDriveFileId('1OtherFileId999', '1AllowedFileId123'),
+    ).toThrow(DriveFileAccessError);
   });
 });

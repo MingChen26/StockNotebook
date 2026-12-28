@@ -17,13 +17,12 @@ export function SettingsView() {
     syncError,
     lastSyncedAt,
     googleAuthConfigured,
+    driveFileConfigured,
     isAuthenticated,
     userEmail,
     conflictRemoteDb,
-    customDriveFileId,
     activeDriveFileId,
     activeDriveFileName,
-    updateCustomDriveFileId,
     syncNow,
     resolveConflictUseRemote,
     resolveConflictUseLocal,
@@ -32,17 +31,12 @@ export function SettingsView() {
   } = useNotebook();
 
   const [form, setForm] = useState<Settings>(db.settings);
-  const [driveFileInput, setDriveFileInput] = useState(customDriveFileId);
   const [savedNotice, setSavedNotice] = useState(false);
   const [confirmClear, setConfirmClear] = useState(false);
 
   useEffect(() => {
     setForm(db.settings);
   }, [db.settings]);
-
-  useEffect(() => {
-    setDriveFileInput(customDriveFileId);
-  }, [customDriveFileId]);
 
   const handleSave = (e: React.FormEvent) => {
     e.preventDefault();
@@ -216,57 +210,13 @@ export function SettingsView() {
             </div>
             <div>
               <h2 className="text-base font-bold text-slate-900">
-                Google Drive 雲端同步（支援指定檔案）
+                Google Drive 雲端同步（鎖定單一指定檔案）
               </h2>
               <p className="mt-0.5 text-xs text-slate-500">
-                可指定您 Google 雲端硬碟中的任意 JSON 檔案（貼上分享連結或 File ID），未指定時預設讀寫根目錄的 `stock_notebook_db.json`。
+                為確保雲端硬碟安全，本系統僅允許讀寫環境變數 <code className="rounded bg-slate-100 px-1 py-0.5">GOOGLE_DRIVE_FILE_ID</code> 指定的單一檔案，禁止存取其他任何檔案。
               </p>
             </div>
           </div>
-        </div>
-
-        {/* Specify Google Drive File */}
-        <div className="mt-4 rounded-xl border border-slate-200 bg-white p-4">
-          <label className="mb-1.5 block text-xs font-semibold text-slate-700">
-            指定 Google Drive 檔案網址或 File ID（選填）
-          </label>
-          <div className="flex flex-wrap gap-2">
-            <input
-              type="text"
-              value={driveFileInput}
-              onChange={(e) => setDriveFileInput(e.target.value)}
-              placeholder="例如：https://drive.google.com/file/d/1AbC.../view 或直接輸入 File ID"
-              className="min-w-[240px] flex-1 rounded-lg border border-slate-300 px-3 py-1.5 text-xs text-slate-900 focus:border-blue-500 focus:outline-none focus:ring-1 focus:ring-blue-500"
-            />
-            <button
-              type="button"
-              onClick={() => void updateCustomDriveFileId(driveFileInput)}
-              disabled={syncStatus === 'syncing'}
-              className="rounded-lg bg-slate-900 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-slate-800 disabled:opacity-50"
-            >
-              套用並同步
-            </button>
-          </div>
-          {activeDriveFileId && (
-            <div className="mt-2 flex flex-wrap items-center gap-2 text-xs text-slate-600">
-              <span>
-                目前同步檔案：
-                <span className="font-semibold text-slate-900">
-                  {activeDriveFileName || '指定檔案'}
-                </span>{' '}
-                (<code className="rounded bg-slate-100 px-1 py-0.5">{activeDriveFileId}</code>)
-              </span>
-              <a
-                href={`https://drive.google.com/file/d/${encodeURIComponent(activeDriveFileId)}/view`}
-                target="_blank"
-                rel="noreferrer"
-                className="inline-flex items-center gap-1 font-medium text-blue-600 hover:underline"
-              >
-                開啟檔案
-                <ExternalLink className="h-3 w-3" />
-              </a>
-            </div>
-          )}
         </div>
 
         <div className="mt-4 rounded-xl border border-slate-200 bg-slate-50 p-4 text-sm">
@@ -277,8 +227,20 @@ export function SettingsView() {
               </div>
               <p>
                 若需啟用 Google 登入與雲端硬碟同步，請於 `.env.local` 或 Vercel 環境變數中設定{' '}
-                <code className="rounded bg-slate-200 px-1 py-0.5">GOOGLE_CLIENT_ID</code> 與{' '}
-                <code className="rounded bg-slate-200 px-1 py-0.5">GOOGLE_CLIENT_SECRET</code>。
+                <code className="rounded bg-slate-200 px-1 py-0.5">GOOGLE_CLIENT_ID</code>、
+                <code className="rounded bg-slate-200 px-1 py-0.5">GOOGLE_CLIENT_SECRET</code> 與{' '}
+                <code className="rounded bg-slate-200 px-1 py-0.5">GOOGLE_DRIVE_FILE_ID</code>。
+              </p>
+            </div>
+          ) : !driveFileConfigured ? (
+            <div className="space-y-1.5 text-xs text-amber-800">
+              <div className="font-semibold">
+                尚未設定 GOOGLE_DRIVE_FILE_ID，已停用雲端讀寫
+              </div>
+              <p>
+                請於 `.env.local` 或 Vercel 環境變數設定目標檔案的{' '}
+                <code className="rounded bg-amber-100 px-1 py-0.5">GOOGLE_DRIVE_FILE_ID</code>{' '}
+                後重新部署，系統只會讀寫該指定檔案。
               </p>
             </div>
           ) : !isAuthenticated ? (
@@ -299,6 +261,22 @@ export function SettingsView() {
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <div className="text-xs text-slate-700">
                   已連結帳號：<span className="font-semibold">{userEmail}</span>
+                  {activeDriveFileId && (
+                    <span className="ml-2 inline-flex items-center gap-1 text-slate-600">
+                      · 鎖定檔案：
+                      <span className="font-semibold text-slate-900">
+                        {activeDriveFileName || activeDriveFileId}
+                      </span>
+                      <a
+                        href={`https://drive.google.com/file/d/${encodeURIComponent(activeDriveFileId)}/view`}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="inline-flex items-center gap-0.5 text-blue-600 hover:underline"
+                      >
+                        <ExternalLink className="h-3 w-3" />
+                      </a>
+                    </span>
+                  )}
                   {lastSyncedAt && (
                     <span className="ml-2 text-slate-500">
                       (最後同步：{new Date(lastSyncedAt).toLocaleString('zh-TW')})

@@ -1,9 +1,10 @@
 import { NextResponse } from 'next/server';
 import { isGoogleAuthConfigured } from '@/lib/auth';
+import { getAllowedDriveFileId } from '@/lib/googleDrive';
 
 export async function GET() {
   return NextResponse.json({
     googleAuthConfigured: isGoogleAuthConfigured(),
-    defaultDriveFileIdConfigured: Boolean(process.env.GOOGLE_DRIVE_FILE_ID),
+    driveFileConfigured: Boolean(getAllowedDriveFileId()),
   });
 }

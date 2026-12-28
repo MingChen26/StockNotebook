@@ -1,7 +1,11 @@
 import { getToken } from 'next-auth/jwt';
 import { NextRequest, NextResponse } from 'next/server';
 import { getAuthSecret } from '@/lib/auth';
-import { readDbFromDrive, writeDbToDrive } from '@/lib/googleDrive';
+import {
+  DriveFileAccessError,
+  readDbFromDrive,
+  writeDbToDrive,
+} from '@/lib/googleDrive';
 import { createEmptyDB } from '@/lib/storage';
 import type { StockNotebookDB } from '@/types/stock';
 
@@ -35,7 +39,7 @@ export async function GET(request: NextRequest) {
       const created = await writeDbToDrive(
         token.accessToken,
         initialDb,
-        fileId ?? requestedFileId,
+        fileId,
       );
       return NextResponse.json({
         fileId: created.fileId,
@@ -45,6 +49,9 @@ export async function GET(request: NextRequest) {
     }
     return NextResponse.json({ fileId, fileName, data });
   } catch (err) {
+    if (err instanceof DriveFileAccessError) {
+      return NextResponse.json({ error: err.message }, { status: err.status });
+    }
     const message = err instanceof Error ? err.message : 'Failed to read Google Drive';
     return NextResponse.json({ error: message }, { status: 500 });
   }
@@ -92,10 +99,13 @@ export async function PUT(request: NextRequest) {
     const saved = await writeDbToDrive(
       token.accessToken,
       payload.data,
-      remote.fileId ?? payload.fileId ?? null,
+      remote.fileId,
     );
     return NextResponse.json(saved);
   } catch (err) {
+    if (err instanceof DriveFileAccessError) {
+      return NextResponse.json({ error: err.message }, { status: err.status });
+    }
     const message = err instanceof Error ? err.message : 'Failed to write Google Drive';
     return NextResponse.json({ error: message }, { status: 500 });
   }
