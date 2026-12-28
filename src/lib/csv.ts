@@ -1,5 +1,13 @@
-import type { AssetType, StockNotebookDB, Transaction, TransactionType } from '@/types/stock';
+import type {
+  AssetType,
+  Settings,
+  StockNotebookDB,
+  Transaction,
+  TransactionType,
+} from '@/types/stock';
+import { calculateFee, calculateTax } from './calculator';
 import { DEFAULT_SETTINGS } from './storage';
+import { inferAssetType } from './twStockApi';
 
 const CSV_HEADERS = [
   'id',
@@ -39,6 +47,18 @@ function escapeCsvCell(value: string | number): string {
   return str;
 }
 
+function formatSymbolForExcelCsv(symbol: string): string {
+  const clean = symbol.trim().toUpperCase();
+  if (/^0\d+$/.test(clean)) {
+    return `="${clean}"`;
+  }
+  return clean;
+}
+
+function stripExcelFormulaWrapper(value: string): string {
+  return value.trim().replace(/^="(.*)"$/, '$1').trim();
+}
+
 /**
  * Export transactions to RFC4180 CSV with UTF-8 BOM for Excel compatibility.
  */
@@ -48,7 +68,7 @@ export function exportTransactionsToCsv(transactions: Transaction[]): string {
     const row = [
       escapeCsvCell(tx.id),
       escapeCsvCell(tx.date),
-      escapeCsvCell(tx.symbol),
+      escapeCsvCell(formatSymbolForExcelCsv(tx.symbol)),
       escapeCsvCell(tx.name),
       escapeCsvCell(tx.assetType),
       escapeCsvCell(tx.type),
@@ -66,6 +86,8 @@ export function exportTransactionsToCsv(transactions: Transaction[]): string {
 
 function parseCsvRows(text: string): string[][] {
   const cleaned = text.replace(/^\uFEFF/, '');
+  const firstLine = cleaned.split(/\r?\n/, 1)[0] ?? '';
+  const delimiter = firstLine.includes('\t') && !firstLine.includes(',') ? '\t' : ',';
   const rows: string[][] = [];
   let currentRow: string[] = [];
   let currentCell = '';
@@ -86,7 +108,7 @@ function parseCsvRows(text: string): string[][] {
       }
     } else if (ch === '"') {
       inQuotes = true;
-    } else if (ch === ',') {
+    } else if (ch === delimiter) {
       currentRow.push(currentCell);
       currentCell = '';
     } else if (ch === '\r' && next === '\n') {
@@ -118,6 +140,14 @@ function toSafeNumber(val: string | number | undefined): number {
   return Number.isFinite(num) ? num : 0;
 }
 
+export function normalizeIsoDate(raw: string): string {
+  const trimmed = raw.trim();
+  const match = /^(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})$/.exec(trimmed);
+  if (!match) return trimmed;
+  const [, y, m, d] = match;
+  return `${y}-${m.padStart(2, '0')}-${d.padStart(2, '0')}`;
+}
+
 export function normalizeTransaction(raw: Partial<Transaction>): Transaction {
   const assetType: AssetType =
     raw.assetType && VALID_ASSET_TYPES.has(raw.assetType) ? raw.assetType : 'STOCK';
@@ -126,7 +156,7 @@ export function normalizeTransaction(raw: Partial<Transaction>): Transaction {
 
   return {
     id: raw.id && String(raw.id).trim() ? String(raw.id).trim() : generateId(),
-    date: String(raw.date || '').trim(),
+    date: normalizeIsoDate(String(raw.date || '')),
     symbol: String(raw.symbol || '').trim().toUpperCase(),
     name: String(raw.name || '').trim(),
     assetType,
@@ -141,9 +171,13 @@ export function normalizeTransaction(raw: Partial<Transaction>): Transaction {
 }
 
 /**
- * Parse and validate transactions from CSV text.
+ * Parse and validate transactions from CSV (or TSV) text.
+ * If settings is provided, missing fee/tax cells on BUY/SELL rows are auto-calculated.
  */
-export function parseTransactionsFromCsv(csvText: string): Transaction[] {
+export function parseTransactionsFromCsv(
+  csvText: string,
+  settings?: Settings,
+): Transaction[] {
   const rows = parseCsvRows(csvText);
   if (rows.length < 2) {
     throw new Error('CSV 內容為空或缺少資料列');
@@ -166,27 +200,46 @@ export function parseTransactionsFromCsv(csvText: string): Transaction[] {
       return idx !== undefined ? row[idx] ?? '' : '';
     };
 
-    const date = get('date').trim();
-    const symbol = get('symbol').trim().toUpperCase();
+    const date = normalizeIsoDate(get('date'));
+    const symbol = stripExcelFormulaWrapper(get('symbol')).toUpperCase();
     const rawType = get('type').trim() as TransactionType;
     if (!date || !symbol || !VALID_TX_TYPES.has(rawType)) {
       throw new Error(`第 ${r + 1} 列資料格式無效`);
     }
 
+    const name = get('name').trim();
     const rawAssetType = get('assetType').trim() as AssetType;
+    const resolvedAssetType = VALID_ASSET_TYPES.has(rawAssetType)
+      ? rawAssetType
+      : inferAssetType(symbol, name);
+
+    const price = toSafeNumber(get('price'));
+    const shares = toSafeNumber(get('shares'));
+
+    const rawFee = get('fee').trim();
+    const fee =
+      rawFee === '' && settings && (rawType === 'BUY' || rawType === 'SELL')
+        ? calculateFee(price, shares, settings)
+        : toSafeNumber(rawFee);
+
+    const rawTax = get('tax').trim();
+    const tax =
+      rawTax === '' && settings && rawType === 'SELL'
+        ? calculateTax(price, shares, resolvedAssetType, settings)
+        : toSafeNumber(rawTax);
 
     transactions.push(
       normalizeTransaction({
         id: get('id'),
         date,
         symbol,
-        name: get('name'),
-        assetType: VALID_ASSET_TYPES.has(rawAssetType) ? rawAssetType : 'STOCK',
+        name,
+        assetType: resolvedAssetType,
         type: rawType,
-        price: toSafeNumber(get('price')),
-        shares: toSafeNumber(get('shares')),
-        fee: toSafeNumber(get('fee')),
-        tax: toSafeNumber(get('tax')),
+        price,
+        shares,
+        fee,
+        tax,
         cashDividend: toSafeNumber(get('cashDividend')),
         note: get('note'),
       }),

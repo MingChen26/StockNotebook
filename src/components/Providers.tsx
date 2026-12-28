@@ -85,6 +85,7 @@ function NotebookProviderInner({ children }: { children: React.ReactNode }) {
   const [dividendsBySymbol, setDividendsBySymbol] = useState<Record<string, DividendEvent[]>>({});
   const [dividendsLoading, setDividendsLoading] = useState(false);
   const fetchedSymbolsRef = useRef<Set<string>>(new Set());
+  const inFlightSymbolsRef = useRef<Set<string>>(new Set());
   const syncTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const initialDrivePullDone = useRef(false);
 
@@ -316,6 +317,12 @@ function NotebookProviderInner({ children }: { children: React.ReactNode }) {
       incoming: Partial<StockNotebookDB> & { transactions: Transaction[] },
       mode: 'replace' | 'merge',
     ) => {
+      for (const tx of incoming.transactions) {
+        const sym = tx.symbol.trim().toUpperCase();
+        if (sym) {
+          fetchedSymbolsRef.current.delete(sym);
+        }
+      }
       commitDb((prev) => {
         if (mode === 'replace') {
           return {
@@ -382,6 +389,9 @@ function NotebookProviderInner({ children }: { children: React.ReactNode }) {
 
   const fetchDividendsForSymbols = useCallback(async (symbols: string[]) => {
     if (symbols.length === 0) return;
+    for (const sym of symbols) {
+      inFlightSymbolsRef.current.add(sym);
+    }
     setDividendsLoading(true);
     try {
       const entries = await Promise.all(
@@ -402,12 +412,16 @@ function NotebookProviderInner({ children }: { children: React.ReactNode }) {
         for (const [sym, events] of entries) {
           if (events !== null) {
             next[sym] = events;
+            fetchedSymbolsRef.current.add(sym);
           }
         }
         saveDividendCache(next);
         return next;
       });
     } finally {
+      for (const sym of symbols) {
+        inFlightSymbolsRef.current.delete(sym);
+      }
       setDividendsLoading(false);
     }
   }, []);
@@ -422,11 +436,10 @@ function NotebookProviderInner({ children }: { children: React.ReactNode }) {
           .filter(Boolean),
       ),
     );
-    const missing = symbols.filter((sym) => !fetchedSymbolsRef.current.has(sym));
+    const missing = symbols.filter(
+      (sym) => !fetchedSymbolsRef.current.has(sym) && !inFlightSymbolsRef.current.has(sym),
+    );
     if (missing.length === 0) return;
-    for (const sym of missing) {
-      fetchedSymbolsRef.current.add(sym);
-    }
     void fetchDividendsForSymbols(missing);
   }, [db.transactions, fetchDividendsForSymbols, hydrated]);
 
@@ -455,8 +468,8 @@ function NotebookProviderInner({ children }: { children: React.ReactNode }) {
   );
 
   const portfolio = useMemo(
-    () => calculatePortfolio(allTransactions, db.marketPrices),
-    [allTransactions, db.marketPrices],
+    () => calculatePortfolio(allTransactions, db.marketPrices, db.settings),
+    [allTransactions, db.marketPrices, db.settings],
   );
 
   const value: NotebookContextValue = {

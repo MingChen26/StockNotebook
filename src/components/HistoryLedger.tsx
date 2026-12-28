@@ -117,7 +117,7 @@ export function HistoryLedger({ onEditTransaction }: HistoryLedgerProps) {
           message: `已成功匯入並合併 ${parsed.transactions.length} 筆 JSON 交易紀錄`,
         });
       } else {
-        const parsedTxs = parseTransactionsFromCsv(text);
+        const parsedTxs = parseTransactionsFromCsv(text, db.settings);
         importData({ transactions: parsedTxs }, 'merge');
         setImportFeedback({
           kind: 'success',

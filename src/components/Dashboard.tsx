@@ -14,7 +14,7 @@ import {
   RefreshCw,
   Calendar,
 } from 'lucide-react';
-import { calculatePortfolioByYear } from '@/lib/calculator';
+import { calculateRealizedByYear } from '@/lib/calculator';
 import { useNotebook } from './Providers';
 import {
   formatCurrency,
@@ -60,15 +60,15 @@ export function Dashboard({ onOpenAddModal, onSelectSymbol }: DashboardProps) {
     }
   }, [availableYears, selectedYear]);
 
-  const activePortfolio = useMemo(
+  const yearRealized = useMemo(
     () =>
       selectedYear === 'ALL'
-        ? portfolio
-        : calculatePortfolioByYear(allTransactions, db.marketPrices, selectedYear),
-    [allTransactions, db.marketPrices, portfolio, selectedYear],
+        ? null
+        : calculateRealizedByYear(allTransactions, selectedYear),
+    [allTransactions, selectedYear],
   );
 
-  const { summary, holdings } = activePortfolio;
+  const { summary, holdings } = portfolio;
   const isYearMode = selectedYear !== 'ALL';
   const recentYears = availableYears.slice(0, 4);
   const olderYears = availableYears.slice(4);
@@ -169,240 +169,426 @@ export function Dashboard({ onOpenAddModal, onSelectSymbol }: DashboardProps) {
         </div>
       </div>
 
-      {/* KPI Cards */}
-      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
-        <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
-          <div className="flex items-center justify-between text-xs font-medium text-slate-500">
-            <span>{isYearMode ? `${selectedYear} 期末市值` : '總資產市值'}</span>
-            <Wallet className="h-4 w-4 text-slate-400" />
-          </div>
-          <div className="tabular-nums mt-2 text-2xl font-bold text-slate-900">
-            NT$ {formatCurrency(summary.totalMarketValue)}
-          </div>
-          <div className="tabular-nums mt-1.5 text-xs text-slate-500">
-            {isYearMode ? `${selectedYear} 期末持股成本：` : '目前持股成本：'}
-            NT$ {formatCurrency(summary.totalCostBasis)}
-          </div>
-        </div>
+      {isYearMode && yearRealized ? (
+        <>
+          {/* Year Realized KPI Cards */}
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
+            <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
+              <div className="flex items-center justify-between text-xs font-medium text-slate-500">
+                <span>{selectedYear} 年已實現總收益</span>
+                <TrendingUp className="h-4 w-4 text-slate-400" />
+              </div>
+              <div
+                className={`tabular-nums mt-2 text-2xl font-bold ${getPnLColorClass(
+                  yearRealized.summary.totalRealizedReturn,
+                )}`}
+              >
+                {formatSignedCurrency(yearRealized.summary.totalRealizedReturn)}
+              </div>
+              <div className="mt-1.5 flex items-center gap-2 text-xs">
+                {yearRealized.summary.totalSellCost > 0 ? (
+                  <span
+                    className={`tabular-nums inline-flex items-center rounded-full border px-2 py-0.5 font-semibold ${getPnLBadgeClass(
+                      yearRealized.summary.realizedROI,
+                    )}`}
+                  >
+                    {selectedYear} 已實現報酬率{' '}
+                    {formatPercent(yearRealized.summary.realizedROI)}
+                  </span>
+                ) : (
+                  <span className="text-slate-500">含賣出價差與當年現金股利</span>
+                )}
+              </div>
+            </div>
 
-        <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
-          <div className="flex items-center justify-between text-xs font-medium text-slate-500">
-            <span>
-              {isYearMode ? `${selectedYear} 年度總收益` : '總收益 (含息與已實現)'}
-            </span>
-            <TrendingUp className="h-4 w-4 text-slate-400" />
-          </div>
-          <div
-            className={`tabular-nums mt-2 text-2xl font-bold ${getPnLColorClass(
-              summary.totalReturn,
-            )}`}
-          >
-            {formatSignedCurrency(summary.totalReturn)}
-          </div>
-          <div className="mt-1.5 flex items-center gap-2 text-xs">
-            <span
-              className={`tabular-nums inline-flex items-center rounded-full border px-2 py-0.5 font-semibold ${getPnLBadgeClass(
-                summary.totalROI,
-              )}`}
-            >
-              {isYearMode ? `${selectedYear} 報酬率` : '總報酬率'}{' '}
-              {formatPercent(summary.totalROI)}
-            </span>
-          </div>
-        </div>
+            <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
+              <div className="flex items-center justify-between text-xs font-medium text-slate-500">
+                <span>{selectedYear} 年已實現價差損益</span>
+                <PiggyBank className="h-4 w-4 text-slate-400" />
+              </div>
+              <div
+                className={`tabular-nums mt-2 text-2xl font-bold ${getPnLColorClass(
+                  yearRealized.summary.totalRealizedPnL,
+                )}`}
+              >
+                {formatSignedCurrency(yearRealized.summary.totalRealizedPnL)}
+              </div>
+              <div className="tabular-nums mt-1.5 text-xs text-slate-500">
+                共 {yearRealized.summary.sellCount} 筆賣出成交
+              </div>
+            </div>
 
-        <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
-          <div className="flex items-center justify-between text-xs font-medium text-slate-500">
-            <span>{isYearMode ? `${selectedYear} 價差損益` : '價差損益'}</span>
-            <PiggyBank className="h-4 w-4 text-slate-400" />
-          </div>
-          <div
-            className={`tabular-nums mt-2 text-2xl font-bold ${getPnLColorClass(
-              summary.totalUnrealizedPnL,
-            )}`}
-          >
-            {formatSignedCurrency(summary.totalUnrealizedPnL)}
-          </div>
-          <div className="tabular-nums mt-1.5 text-xs text-slate-500">
-            {isYearMode ? `未實現 / ${selectedYear} 已實現：` : '未實現 / 已實現：'}
-            <span className={`font-semibold ${getPnLColorClass(summary.totalRealizedPnL)}`}>
-              {' '}
-              {formatSignedCurrency(summary.totalRealizedPnL)}
-            </span>
-          </div>
-        </div>
+            <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
+              <div className="flex items-center justify-between text-xs font-medium text-slate-500">
+                <span>{selectedYear} 年現金股利 (淨額)</span>
+                <Coins className="h-4 w-4 text-slate-400" />
+              </div>
+              <div className="tabular-nums mt-2 text-2xl font-bold text-rose-600">
+                NT$ {formatCurrency(yearRealized.summary.totalCashDividends)}
+              </div>
+              <div className="mt-1.5 text-xs text-slate-500">
+                已扣除匯費與二代健保補充保費
+              </div>
+            </div>
 
-        <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
-          <div className="flex items-center justify-between text-xs font-medium text-slate-500">
-            <span>
-              {isYearMode ? `${selectedYear} 年度現金股利 (淨額)` : '累計現金股利 (淨額)'}
-            </span>
-            <Coins className="h-4 w-4 text-slate-400" />
+            <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
+              <div className="flex items-center justify-between text-xs font-medium text-slate-500">
+                <span>{selectedYear} 年賣出淨收入</span>
+                <Wallet className="h-4 w-4 text-slate-400" />
+              </div>
+              <div className="tabular-nums mt-2 text-2xl font-bold text-slate-900">
+                NT$ {formatCurrency(yearRealized.summary.totalSellRevenue)}
+              </div>
+              <div className="tabular-nums mt-1.5 text-xs text-slate-500">
+                賣出成本：NT$ {formatCurrency(yearRealized.summary.totalSellCost)}
+              </div>
+            </div>
           </div>
-          <div className="tabular-nums mt-2 text-2xl font-bold text-rose-600">
-            NT$ {formatCurrency(summary.totalCashDividends)}
-          </div>
-          <div className="tabular-nums mt-1.5 text-xs text-slate-500">
-            {isYearMode ? `${selectedYear} 期初+新增本金：` : '累計投入本金：'}
-            NT$ {formatCurrency(summary.totalInvested)}
-          </div>
-        </div>
-      </div>
 
-      {/* Holdings Table */}
-      <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
-        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 px-5 py-4">
-          <div>
-            <h2 className="text-base font-bold text-slate-900">持股分佈明細</h2>
-            <p className="text-xs text-slate-500">
-              現價欄位可直接編輯試算未實現損益；點擊列可檢視單一標的完整交易明細
-            </p>
-          </div>
-          <div className="flex flex-wrap items-center gap-2">
-            <button
-              type="button"
-              onClick={() => void refreshDividends()}
-              disabled={dividendsLoading}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-amber-200 bg-amber-50 px-3 py-1.5 text-xs font-semibold text-amber-800 hover:bg-amber-100 disabled:opacity-60"
-              title="點擊重新向網路查詢最新除權息資料"
-            >
-              <RefreshCw
-                className={`h-3.5 w-3.5 text-amber-600 ${dividendsLoading ? 'animate-spin' : ''}`}
-              />
-              {dividendsLoading
-                ? '自動股利更新中...'
-                : `已自動計算 ${autoDividendCount} 筆股利`}
-            </button>
-            <button
-              type="button"
-              onClick={() => setShowClosed((prev) => !prev)}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-100"
-            >
-              {showClosed ? (
-                <>
-                  <EyeOff className="h-3.5 w-3.5" />
-                  隱藏已清倉標的
-                </>
-              ) : (
-                <>
-                  <Eye className="h-3.5 w-3.5" />
-                  顯示已清倉標的 ({holdings.filter((h) => h.shares === 0).length})
-                </>
-              )}
-            </button>
-          </div>
-        </div>
+          {/* Year Realized Table */}
+          <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
+            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 px-5 py-4">
+              <div>
+                <h2 className="text-base font-bold text-slate-900">
+                  {selectedYear} 年已實現損益明細
+                </h2>
+                <p className="text-xs text-slate-500">
+                  僅列出 {selectedYear} 年度已賣出實現損益與現金股利；點擊列可檢視該年交易明細
+                </p>
+              </div>
+            </div>
 
-        <div className="overflow-x-auto">
-          <table className="w-full min-w-[900px] border-collapse text-left text-sm">
-            <thead>
-              <tr className="border-b border-slate-200 bg-slate-50/80 text-xs font-semibold text-slate-600">
-                <th className="px-4 py-3">標的</th>
-                <th className="px-4 py-3 text-right">持有股數</th>
-                <th className="px-4 py-3 text-right">平均成本</th>
-                <th className="px-4 py-3 text-right">現價 (可編輯)</th>
-                <th className="px-4 py-3 text-right">剩餘市值</th>
-                <th className="px-4 py-3 text-right">未實現損益</th>
-                <th className="px-4 py-3 text-right">已實現損益</th>
-                <th className="px-4 py-3 text-right">累計股利</th>
-                <th className="px-4 py-3 text-right">總報酬率</th>
-                <th className="w-8 px-2 py-3" />
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-slate-100">
-              {visibleHoldings.map((h) => (
-                <tr
-                  key={h.symbol}
-                  onClick={() => onSelectSymbol(h, selectedYear)}
-                  className="cursor-pointer transition-colors hover:bg-slate-50"
+            <div className="overflow-x-auto">
+              <table className="w-full min-w-[780px] border-collapse text-left text-sm">
+                <thead>
+                  <tr className="border-b border-slate-200 bg-slate-50/80 text-xs font-semibold text-slate-600">
+                    <th className="px-4 py-3">標的</th>
+                    <th className="px-4 py-3 text-right">賣出股數</th>
+                    <th className="px-4 py-3 text-right">賣出成本</th>
+                    <th className="px-4 py-3 text-right">賣出淨收入</th>
+                    <th className="px-4 py-3 text-right">已實現價差損益</th>
+                    <th className="px-4 py-3 text-right">當年現金股利</th>
+                    <th className="px-4 py-3 text-right">已實現總收益</th>
+                    <th className="w-8 px-2 py-3" />
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {yearRealized.holdings.map((rh) => {
+                    const matchedHolding = holdings.find((h) => h.symbol === rh.symbol);
+                    return (
+                      <tr
+                        key={rh.symbol}
+                        onClick={() => {
+                          if (matchedHolding) {
+                            onSelectSymbol(matchedHolding, selectedYear);
+                          }
+                        }}
+                        className="cursor-pointer transition-colors hover:bg-slate-50"
+                      >
+                        <td className="px-4 py-3.5">
+                          <div className="flex items-center gap-2">
+                            <span className="font-bold text-slate-900">{rh.symbol}</span>
+                            <span className="text-slate-600">{rh.name || '-'}</span>
+                            <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-semibold text-slate-600">
+                              {rh.assetType === 'STOCK'
+                                ? '個股'
+                                : rh.assetType === 'ETF'
+                                  ? 'ETF'
+                                  : '債券ETF'}
+                            </span>
+                          </div>
+                        </td>
+                        <td className="tabular-nums px-4 py-3.5 text-right font-medium text-slate-900">
+                          {rh.soldShares > 0 ? formatCurrency(rh.soldShares) : '-'}
+                        </td>
+                        <td className="tabular-nums px-4 py-3.5 text-right text-slate-700">
+                          {rh.sellCost > 0 ? formatCurrency(rh.sellCost) : '-'}
+                        </td>
+                        <td className="tabular-nums px-4 py-3.5 text-right text-slate-900">
+                          {rh.sellRevenue > 0 ? formatCurrency(rh.sellRevenue) : '-'}
+                        </td>
+                        <td
+                          className={`tabular-nums px-4 py-3.5 text-right font-semibold ${getPnLColorClass(
+                            rh.realizedPnL,
+                          )}`}
+                        >
+                          <div>{formatSignedCurrency(rh.realizedPnL)}</div>
+                          {rh.sellCost > 0 && (
+                            <div className="text-[11px] font-medium">
+                              {formatPercent(rh.realizedPnLRate)}
+                            </div>
+                          )}
+                        </td>
+                        <td className="tabular-nums px-4 py-3.5 text-right font-medium text-rose-600">
+                          {formatCurrency(rh.cashDividends)}
+                        </td>
+                        <td
+                          className={`tabular-nums px-4 py-3.5 text-right font-bold ${getPnLColorClass(
+                            rh.totalRealizedReturn,
+                          )}`}
+                        >
+                          {formatSignedCurrency(rh.totalRealizedReturn)}
+                        </td>
+                        <td className="px-2 py-3.5 text-slate-400">
+                          <ChevronRight className="h-4 w-4" />
+                        </td>
+                      </tr>
+                    );
+                  })}
+
+                  {yearRealized.holdings.length === 0 && (
+                    <tr>
+                      <td
+                        colSpan={8}
+                        className="px-4 py-8 text-center text-sm text-slate-500"
+                      >
+                        {selectedYear} 年尚無已實現賣出或現金股利紀錄。
+                      </td>
+                    </tr>
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </>
+      ) : (
+        <>
+          {/* Current Holdings (現股) KPI Cards */}
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
+            <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
+              <div className="flex items-center justify-between text-xs font-medium text-slate-500">
+                <span>總資產市值</span>
+                <Wallet className="h-4 w-4 text-slate-400" />
+              </div>
+              <div className="tabular-nums mt-2 text-2xl font-bold text-slate-900">
+                NT$ {formatCurrency(summary.totalMarketValue)}
+              </div>
+              <div className="tabular-nums mt-1.5 text-xs text-slate-500">
+                目前持股成本：NT$ {formatCurrency(summary.totalCostBasis)}
+              </div>
+            </div>
+
+            <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
+              <div className="flex items-center justify-between text-xs font-medium text-slate-500">
+                <span>總收益 (含息與已實現)</span>
+                <TrendingUp className="h-4 w-4 text-slate-400" />
+              </div>
+              <div
+                className={`tabular-nums mt-2 text-2xl font-bold ${getPnLColorClass(
+                  summary.totalReturn,
+                )}`}
+              >
+                {formatSignedCurrency(summary.totalReturn)}
+              </div>
+              <div className="mt-1.5 flex items-center gap-2 text-xs">
+                <span
+                  className={`tabular-nums inline-flex items-center rounded-full border px-2 py-0.5 font-semibold ${getPnLBadgeClass(
+                    summary.totalROI,
+                  )}`}
                 >
-                  <td className="px-4 py-3.5">
-                    <div className="flex items-center gap-2">
-                      <span className="font-bold text-slate-900">{h.symbol}</span>
-                      <span className="text-slate-600">{h.name || '-'}</span>
-                      <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-semibold text-slate-600">
-                        {h.assetType === 'STOCK'
-                          ? '個股'
-                          : h.assetType === 'ETF'
-                            ? 'ETF'
-                            : '債券ETF'}
-                      </span>
-                    </div>
-                  </td>
-                  <td className="tabular-nums px-4 py-3.5 text-right font-medium text-slate-900">
-                    {formatCurrency(h.shares)}
-                  </td>
-                  <td className="tabular-nums px-4 py-3.5 text-right text-slate-700">
-                    {h.shares > 0 ? formatCurrency(h.avgCost, 2) : '-'}
-                  </td>
-                  <td
-                    className="px-4 py-3.5 text-right"
-                    onClick={(e) => e.stopPropagation()}
-                  >
-                    <input
-                      type="number"
-                      step="0.01"
-                      min="0"
-                      value={db.marketPrices[h.symbol] ?? (h.currentPrice || '')}
-                      placeholder={h.lastTradePrice ? String(h.lastTradePrice) : '0'}
-                      onChange={(e) => {
-                        const val = parseFloat(e.target.value);
-                        updateMarketPrice(h.symbol, Number.isFinite(val) ? val : 0);
-                      }}
-                      className="tabular-nums w-24 rounded-md border border-slate-300 bg-white px-2 py-1 text-right text-sm font-medium text-slate-900 focus:border-blue-500 focus:outline-none focus:ring-1 focus:ring-blue-500"
-                    />
-                  </td>
-                  <td className="tabular-nums px-4 py-3.5 text-right font-semibold text-slate-900">
-                    {formatCurrency(h.marketValue)}
-                  </td>
-                  <td
-                    className={`tabular-nums px-4 py-3.5 text-right font-semibold ${getPnLColorClass(
-                      h.unrealizedPnL,
-                    )}`}
-                  >
-                    <div>{formatSignedCurrency(h.unrealizedPnL)}</div>
-                    {h.shares > 0 && (
-                      <div className="text-[11px] font-medium">
-                        {formatPercent(h.unrealizedPnLRate)}
-                      </div>
-                    )}
-                  </td>
-                  <td
-                    className={`tabular-nums px-4 py-3.5 text-right font-medium ${getPnLColorClass(
-                      h.realizedPnL,
-                    )}`}
-                  >
-                    {formatSignedCurrency(h.realizedPnL)}
-                  </td>
-                  <td className="tabular-nums px-4 py-3.5 text-right font-medium text-rose-600">
-                    {formatCurrency(h.cashDividends)}
-                  </td>
-                  <td className="px-4 py-3.5 text-right">
-                    <span
-                      className={`tabular-nums inline-flex rounded-full border px-2 py-0.5 text-xs font-semibold ${getPnLBadgeClass(
-                        h.roi,
-                      )}`}
-                    >
-                      {formatPercent(h.roi)}
-                    </span>
-                  </td>
-                  <td className="px-2 py-3.5 text-slate-400">
-                    <ChevronRight className="h-4 w-4" />
-                  </td>
-                </tr>
-              ))}
+                  總報酬率 {formatPercent(summary.totalROI)}
+                </span>
+              </div>
+            </div>
 
-              {visibleHoldings.length === 0 && (
-                <tr>
-                  <td colSpan={10} className="px-4 py-8 text-center text-sm text-slate-500">
-                    目前沒有持有中的標的，可點擊右上角「顯示已清倉標的」查看歷史部位。
-                  </td>
-                </tr>
-              )}
-            </tbody>
-          </table>
-        </div>
-      </div>
+            <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
+              <div className="flex items-center justify-between text-xs font-medium text-slate-500">
+                <span>價差損益</span>
+                <PiggyBank className="h-4 w-4 text-slate-400" />
+              </div>
+              <div
+                className={`tabular-nums mt-2 text-2xl font-bold ${getPnLColorClass(
+                  summary.totalUnrealizedPnL,
+                )}`}
+              >
+                {formatSignedCurrency(summary.totalUnrealizedPnL)}
+              </div>
+              <div className="tabular-nums mt-1.5 text-xs text-slate-500">
+                未實現 / 已實現：
+                <span className={`font-semibold ${getPnLColorClass(summary.totalRealizedPnL)}`}>
+                  {' '}
+                  {formatSignedCurrency(summary.totalRealizedPnL)}
+                </span>
+              </div>
+            </div>
+
+            <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
+              <div className="flex items-center justify-between text-xs font-medium text-slate-500">
+                <span>累計現金股利 (淨額)</span>
+                <Coins className="h-4 w-4 text-slate-400" />
+              </div>
+              <div className="tabular-nums mt-2 text-2xl font-bold text-rose-600">
+                NT$ {formatCurrency(summary.totalCashDividends)}
+              </div>
+              <div className="tabular-nums mt-1.5 text-xs text-slate-500">
+                累計投入本金：NT$ {formatCurrency(summary.totalInvested)}
+              </div>
+            </div>
+          </div>
+
+          {/* Holdings Table */}
+          <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
+            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 px-5 py-4">
+              <div>
+                <h2 className="text-base font-bold text-slate-900">持股分佈明細</h2>
+                <p className="text-xs text-slate-500">
+                  現價欄位可直接編輯試算未實現損益；點擊列可檢視單一標的完整交易明細
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => void refreshDividends()}
+                  disabled={dividendsLoading}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-amber-200 bg-amber-50 px-3 py-1.5 text-xs font-semibold text-amber-800 hover:bg-amber-100 disabled:opacity-60"
+                  title="點擊重新向網路查詢最新除權息資料"
+                >
+                  <RefreshCw
+                    className={`h-3.5 w-3.5 text-amber-600 ${dividendsLoading ? 'animate-spin' : ''}`}
+                  />
+                  {dividendsLoading
+                    ? '自動股利更新中...'
+                    : `已自動計算 ${autoDividendCount} 筆股利`}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setShowClosed((prev) => !prev)}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-100"
+                >
+                  {showClosed ? (
+                    <>
+                      <EyeOff className="h-3.5 w-3.5" />
+                      隱藏已清倉標的
+                    </>
+                  ) : (
+                    <>
+                      <Eye className="h-3.5 w-3.5" />
+                      顯示已清倉標的 ({holdings.filter((h) => h.shares === 0).length})
+                    </>
+                  )}
+                </button>
+              </div>
+            </div>
+
+            <div className="overflow-x-auto">
+              <table className="w-full min-w-[900px] border-collapse text-left text-sm">
+                <thead>
+                  <tr className="border-b border-slate-200 bg-slate-50/80 text-xs font-semibold text-slate-600">
+                    <th className="px-4 py-3">標的</th>
+                    <th className="px-4 py-3 text-right">持有股數</th>
+                    <th className="px-4 py-3 text-right">平均成本</th>
+                    <th className="px-4 py-3 text-right">現價 (可編輯)</th>
+                    <th className="px-4 py-3 text-right">剩餘市值</th>
+                    <th className="px-4 py-3 text-right">未實現損益</th>
+                    <th className="px-4 py-3 text-right">已實現損益</th>
+                    <th className="px-4 py-3 text-right">累計股利</th>
+                    <th className="px-4 py-3 text-right">總報酬率</th>
+                    <th className="w-8 px-2 py-3" />
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {visibleHoldings.map((h) => (
+                    <tr
+                      key={h.symbol}
+                      onClick={() => onSelectSymbol(h, selectedYear)}
+                      className="cursor-pointer transition-colors hover:bg-slate-50"
+                    >
+                      <td className="px-4 py-3.5">
+                        <div className="flex items-center gap-2">
+                          <span className="font-bold text-slate-900">{h.symbol}</span>
+                          <span className="text-slate-600">{h.name || '-'}</span>
+                          <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-semibold text-slate-600">
+                            {h.assetType === 'STOCK'
+                              ? '個股'
+                              : h.assetType === 'ETF'
+                                ? 'ETF'
+                                : '債券ETF'}
+                          </span>
+                        </div>
+                      </td>
+                      <td className="tabular-nums px-4 py-3.5 text-right font-medium text-slate-900">
+                        {formatCurrency(h.shares)}
+                      </td>
+                      <td className="tabular-nums px-4 py-3.5 text-right text-slate-700">
+                        {h.shares > 0 ? formatCurrency(h.avgCost, 2) : '-'}
+                      </td>
+                      <td
+                        className="px-4 py-3.5 text-right"
+                        onClick={(e) => e.stopPropagation()}
+                      >
+                        <input
+                          type="number"
+                          step="0.01"
+                          min="0"
+                          value={db.marketPrices[h.symbol] ?? (h.currentPrice || '')}
+                          placeholder={h.lastTradePrice ? String(h.lastTradePrice) : '0'}
+                          onChange={(e) => {
+                            const val = parseFloat(e.target.value);
+                            updateMarketPrice(h.symbol, Number.isFinite(val) ? val : 0);
+                          }}
+                          className="tabular-nums w-24 rounded-md border border-slate-300 bg-white px-2 py-1 text-right text-sm font-medium text-slate-900 focus:border-blue-500 focus:outline-none focus:ring-1 focus:ring-blue-500"
+                        />
+                      </td>
+                      <td
+                        className="tabular-nums px-4 py-3.5 text-right font-semibold text-slate-900"
+                        title={
+                          h.shares > 0
+                            ? `已預扣估計賣出費用：手續費 ${formatCurrency(h.estimatedSellFee)} 元 + 證交稅 ${formatCurrency(h.estimatedSellTax)} 元`
+                            : undefined
+                        }
+                      >
+                        {formatCurrency(h.marketValue)}
+                      </td>
+                      <td
+                        className={`tabular-nums px-4 py-3.5 text-right font-semibold ${getPnLColorClass(
+                          h.unrealizedPnL,
+                        )}`}
+                      >
+                        <div>{formatSignedCurrency(h.unrealizedPnL)}</div>
+                        {h.shares > 0 && (
+                          <div className="text-[11px] font-medium">
+                            {formatPercent(h.unrealizedPnLRate)}
+                          </div>
+                        )}
+                      </td>
+                      <td
+                        className={`tabular-nums px-4 py-3.5 text-right font-medium ${getPnLColorClass(
+                          h.realizedPnL,
+                        )}`}
+                      >
+                        {formatSignedCurrency(h.realizedPnL)}
+                      </td>
+                      <td className="tabular-nums px-4 py-3.5 text-right font-medium text-rose-600">
+                        {formatCurrency(h.cashDividends)}
+                      </td>
+                      <td className="px-4 py-3.5 text-right">
+                        <span
+                          className={`tabular-nums inline-flex rounded-full border px-2 py-0.5 text-xs font-semibold ${getPnLBadgeClass(
+                            h.roi,
+                          )}`}
+                        >
+                          {formatPercent(h.roi)}
+                        </span>
+                      </td>
+                      <td className="px-2 py-3.5 text-slate-400">
+                        <ChevronRight className="h-4 w-4" />
+                      </td>
+                    </tr>
+                  ))}
+
+                  {visibleHoldings.length === 0 && (
+                    <tr>
+                      <td colSpan={10} className="px-4 py-8 text-center text-sm text-slate-500">
+                        目前沒有持有中的標的，可點擊右上角「顯示已清倉標的」查看歷史部位。
+                      </td>
+                    </tr>
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </>
+      )}
     </div>
   );
 }

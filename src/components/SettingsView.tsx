@@ -90,7 +90,7 @@ export function SettingsView() {
 
           <div>
             <label className="mb-1 block text-xs font-semibold text-slate-700">
-              券商折扣 (預設 0.3 代表 3 折)
+              券商折扣 (預設 1 代表無折扣，如 0.6 為 6 折)
             </label>
             <input
               type="number"

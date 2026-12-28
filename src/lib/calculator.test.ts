@@ -4,6 +4,7 @@ import {
   calculateFee,
   calculatePortfolio,
   calculatePortfolioByYear,
+  calculateRealizedByYear,
   calculateStockDividendShares,
   calculateTax,
   generateAutoDividendTransactions,
@@ -18,8 +19,8 @@ import type { Transaction } from '@/types/stock';
 
 describe('calculateFee', () => {
   it('computes discounted fee floored to integer', () => {
-    // 1000 * 1000 * 0.001425 * 0.3 = 427.5 -> 427
-    expect(calculateFee(1000, 1000, DEFAULT_SETTINGS)).toBe(427);
+    // 1000 * 1000 * 0.001425 * 1 = 1425
+    expect(calculateFee(1000, 1000, DEFAULT_SETTINGS)).toBe(1425);
   });
 
   it('enforces standard minimum fee for >= 1000 shares', () => {
@@ -123,6 +124,9 @@ describe('calculatePortfolio (Moving Average Cost)', () => {
     // Sell cost = 1100 * (220200 / 2200) = 110100
     // Realized P&L = 164405 - 110100 = 54305
     // Remaining: 1100 shares, totalCost = 110100
+    // Market value = 1100 * 160 = 176000
+    // Estimated sell fee = floor(176000 * 0.001425 * 1) = 250, sell tax = floor(176000 * 0.003) = 528
+    // Unrealized P&L = 176000 - 250 - 528 - 110100 = 65122
     const result = calculatePortfolio(txs, { '2330': 160 });
     const h = result.holdings[0];
 
@@ -131,10 +135,12 @@ describe('calculatePortfolio (Moving Average Cost)', () => {
     expect(h.avgCost).toBeCloseTo(100.0909, 3);
     expect(h.realizedPnL).toBeCloseTo(54305, 4);
     expect(h.cashDividends).toBe(1940);
-    expect(h.marketValue).toBe(176000);
-    expect(h.unrealizedPnL).toBeCloseTo(65900, 4);
-    expect(h.totalReturn).toBeCloseTo(54305 + 65900 + 1940, 4);
-    expect(result.summary.totalROI).toBeCloseTo(((54305 + 65900 + 1940) / 220200) * 100, 3);
+    expect(h.estimatedSellFee).toBe(250);
+    expect(h.estimatedSellTax).toBe(528);
+    expect(h.marketValue).toBe(175222);
+    expect(h.unrealizedPnL).toBeCloseTo(65122, 4);
+    expect(h.totalReturn).toBeCloseTo(54305 + 65122 + 1940, 4);
+    expect(result.summary.totalROI).toBeCloseTo(((54305 + 65122 + 1940) / 220200) * 100, 3);
   });
 
   it('resets totalCost to 0 on full sell and allows clean re-buy', () => {
@@ -215,6 +221,76 @@ describe('CSV export & import round-trip', () => {
     const parsed = parseTransactionsFromCsv(csv);
     expect(parsed).toEqual(txs);
   });
+
+  it('preserves leading zeros like 0056 for Excel and restores them on import', () => {
+    const txs: Transaction[] = [
+      {
+        id: 'tx-etf',
+        date: '2026-06-01',
+        symbol: '0056',
+        name: '元大高股息',
+        assetType: 'ETF',
+        type: 'BUY',
+        price: 40,
+        shares: 1000,
+        fee: 20,
+        tax: 0,
+        cashDividend: 0,
+        note: '',
+      },
+    ];
+
+    const csv = exportTransactionsToCsv(txs);
+    expect(csv).toContain('"=""0056"""');
+    const parsed = parseTransactionsFromCsv(csv);
+    expect(parsed[0].symbol).toBe('0056');
+  });
+
+  it('auto-calculates fee/tax and infers assetType on minimal CSV/TSV import', () => {
+    const tsv = [
+      'date\tsymbol\tname\ttype\tprice\tshares',
+      '2026-06-01\t0056\t元大高股息\tSELL\t100\t1000',
+    ].join('\n');
+
+    const parsed = parseTransactionsFromCsv(tsv, DEFAULT_SETTINGS);
+    expect(parsed).toHaveLength(1);
+    expect(parsed[0].symbol).toBe('0056');
+    expect(parsed[0].assetType).toBe('ETF');
+    expect(parsed[0].fee).toBe(142);
+    expect(parsed[0].tax).toBe(100);
+  });
+
+  it('normalizes Excel YYYY/M/D dates on import so auto-dividends compute accurately', () => {
+    const csv = [
+      'date,symbol,name,type,price,shares',
+      '2025/1/5,2884,玉山金,BUY,27,1000',
+    ].join('\n');
+
+    const parsed = parseTransactionsFromCsv(csv, DEFAULT_SETTINGS);
+    expect(parsed[0].date).toBe('2025-01-05');
+
+    const auto = generateAutoDividendTransactions(
+      parsed,
+      {
+        '2884': [
+          {
+            id: 'ev-2025',
+            year: '113年',
+            exDividendDate: '2025-07-22',
+            paymentDate: '2025-08-15',
+            cashDividendPerShare: 1.2,
+            stockDividendPerShare: 0.5,
+            source: 'FINMIND',
+          },
+        ],
+      },
+      '2026-12-28',
+    );
+
+    expect(auto).toHaveLength(2);
+    expect(auto.find((t) => t.type === 'CASH_DIVIDEND')?.cashDividend).toBe(1200);
+    expect(auto.find((t) => t.type === 'STOCK_DIVIDEND')?.shares).toBe(50);
+  });
 });
 
 describe('inferAssetType & dividend helpers', () => {
@@ -288,13 +364,14 @@ describe('inferAssetType & dividend helpers', () => {
     expect(getHeldSharesOnDate(txs, '2884', '2026-04-01')).toBe(5000);
   });
 
-  it('calculates cash dividend with NHI threshold and stock dividend shares', () => {
+  it('calculates cash dividend with NHI threshold, combined stock dividend, and ETF 54C ratio', () => {
     const below = calculateCashDividendEstimate(4.5, 1000);
     expect(below).toEqual({
       grossDividend: 4500,
       remitFee: 10,
       nhiTax: 0,
       netDividend: 4490,
+      nhiTaxableBase: 4500,
     });
 
     const above = calculateCashDividendEstimate(5, 5000);
@@ -303,7 +380,44 @@ describe('inferAssetType & dividend helpers', () => {
       remitFee: 10,
       nhiTax: 527,
       netDividend: 24463,
+      nhiTaxableBase: 25000,
     });
+
+    // Cash 15,000 + Stock 600 shares * 10 = 21,000 >= 20,000 -> NHI = floor(21000 * 0.0211) = 443
+    const combined = calculateCashDividendEstimate(1.5, 10000, {
+      stockShares: 600,
+      assetType: 'STOCK',
+    });
+    expect(combined).toEqual({
+      grossDividend: 15000,
+      remitFee: 10,
+      nhiTax: 443,
+      netDividend: 14547,
+      nhiTaxableBase: 21000,
+    });
+
+    // ETF with 17.97% 54C on 34,400 gross -> 54C = 6,181 < 20,000 -> NHI = 0
+    const etfLow54C = calculateCashDividendEstimate(1.72, 20000, {
+      assetType: 'ETF',
+      ratio54C: 17.97,
+    });
+    expect(etfLow54C.nhiTaxableBase).toBe(6181);
+    expect(etfLow54C.nhiTax).toBe(0);
+
+    // ETF with 80% 54C on 30,000 gross -> 54C = 24,000 >= 20,000 -> NHI = floor(24000 * 0.0211) = 506
+    const etfHigh54C = calculateCashDividendEstimate(1.5, 20000, {
+      assetType: 'ETF',
+      ratio54C: 80,
+    });
+    expect(etfHigh54C.nhiTaxableBase).toBe(24000);
+    expect(etfHigh54C.nhiTax).toBe(506);
+
+    // BOND_ETF is exempt from NHI
+    const bond = calculateCashDividendEstimate(1.5, 20000, {
+      assetType: 'BOND_ETF',
+    });
+    expect(bond.nhiTaxableBase).toBe(0);
+    expect(bond.nhiTax).toBe(0);
 
     expect(calculateStockDividendShares(0.5, 5000)).toBe(250);
   });
@@ -436,18 +550,85 @@ describe('calculatePortfolioByYear', () => {
     expect(y2025.holdings[0].shares).toBe(1000);
     expect(y2025.summary.totalRealizedPnL).toBe(0);
     expect(y2025.summary.totalCashDividends).toBe(0);
-    expect(y2025.summary.totalUnrealizedPnL).toBe(1100000 - 1000855);
+    // 1100000 - floor(1100000 * 0.001425 * 1)=1567 - 3300 - 1000855 = 94278
+    expect(y2025.summary.totalUnrealizedPnL).toBe(94278);
 
     const y2026 = calculatePortfolioByYear(txs, { '2330': 1300 }, '2026');
     const h2026 = y2026.holdings[0];
     // Prior avgCost = 1000.855, sell 500 -> sellCost = 500427.5
     // Sell revenue = 600000 - 513 - 1800 = 597687
     // Realized P&L = 597687 - 500427.5 = 97259.5
+    // Unrealized: 650000 - floor(650000 * 0.001425 * 1)=926 - 1950 - 500427.5 = 146696.5
     expect(h2026.shares).toBe(500);
     expect(h2026.realizedPnL).toBeCloseTo(97259.5, 4);
     expect(h2026.cashDividends).toBe(3490);
     expect(h2026.totalInvested).toBeCloseTo(1000855, 4);
-    expect(h2026.unrealizedPnL).toBeCloseTo(650000 - 500427.5, 4);
+    expect(h2026.unrealizedPnL).toBeCloseTo(146696.5, 4);
+  });
+
+  it('deducts estimated sell fee and asset-type sell tax from unrealizedPnL', () => {
+    const txs: Transaction[] = [
+      {
+        id: 's',
+        date: '2026-01-01',
+        symbol: '2330',
+        name: '台積電',
+        assetType: 'STOCK',
+        type: 'BUY',
+        price: 100,
+        shares: 1000,
+        fee: 42,
+        tax: 0,
+        cashDividend: 0,
+        note: '',
+      },
+      {
+        id: 'e',
+        date: '2026-01-01',
+        symbol: '0050',
+        name: '元大台灣50',
+        assetType: 'ETF',
+        type: 'BUY',
+        price: 100,
+        shares: 1000,
+        fee: 42,
+        tax: 0,
+        cashDividend: 0,
+        note: '',
+      },
+      {
+        id: 'b',
+        date: '2026-01-01',
+        symbol: '00679B',
+        name: '元大美債20年',
+        assetType: 'BOND_ETF',
+        type: 'BUY',
+        price: 100,
+        shares: 1000,
+        fee: 42,
+        tax: 0,
+        cashDividend: 0,
+        note: '',
+      },
+    ];
+
+    const res = calculatePortfolio(txs, { '2330': 100, '0050': 100, '00679B': 100 });
+    const stock = res.holdings.find((h) => h.symbol === '2330')!;
+    const etf = res.holdings.find((h) => h.symbol === '0050')!;
+    const bond = res.holdings.find((h) => h.symbol === '00679B')!;
+
+    // Each grossMarketValue = 100000, totalCost = 100042, estSellFee = floor(100000 * 0.001425 * 1) = 142
+    expect(stock.estimatedSellTax).toBe(300);
+    expect(stock.marketValue).toBe(100000 - 142 - 300);
+    expect(stock.unrealizedPnL).toBe(stock.marketValue - 100042);
+
+    expect(etf.estimatedSellTax).toBe(100);
+    expect(etf.marketValue).toBe(100000 - 142 - 100);
+    expect(etf.unrealizedPnL).toBe(etf.marketValue - 100042);
+
+    expect(bond.estimatedSellTax).toBe(0);
+    expect(bond.marketValue).toBe(100000 - 142 - 0);
+    expect(bond.unrealizedPnL).toBe(bond.marketValue - 100042);
   });
 });
 
@@ -533,5 +714,141 @@ describe('validateSellTransaction', () => {
       shares: 800, // leaves 200 + 100 = 300 on 2026-05-01, breaking s1 (400)
     });
     expect(backdatedFail.valid).toBe(false);
+  });
+});
+
+describe('calculateRealizedByYear', () => {
+  it('returns only realized sell P&L and net cash dividends for the target year', () => {
+    const txs: Transaction[] = [
+      {
+        id: 'b2025',
+        date: '2025-03-01',
+        symbol: '2330',
+        name: '台積電',
+        assetType: 'STOCK',
+        type: 'BUY',
+        price: 1000,
+        shares: 1000,
+        fee: 427,
+        tax: 0,
+        cashDividend: 0,
+        note: '',
+      },
+      {
+        id: 's2026',
+        date: '2026-06-01',
+        symbol: '2330',
+        name: '台積電',
+        assetType: 'STOCK',
+        type: 'SELL',
+        price: 1200,
+        shares: 500,
+        fee: 256,
+        tax: 1800,
+        cashDividend: 0,
+        note: '',
+      },
+      {
+        id: 'd2026',
+        date: '2026-07-01',
+        symbol: '2330',
+        name: '台積電',
+        assetType: 'STOCK',
+        type: 'CASH_DIVIDEND',
+        price: 0,
+        shares: 0,
+        fee: 10,
+        tax: 0,
+        cashDividend: 3500,
+        note: '',
+      },
+    ];
+
+    const r2025 = calculateRealizedByYear(txs, '2025');
+    expect(r2025.holdings).toHaveLength(0);
+    expect(r2025.summary.totalRealizedReturn).toBe(0);
+
+    const r2026 = calculateRealizedByYear(txs, '2026');
+    expect(r2026.holdings).toHaveLength(1);
+    const h = r2026.holdings[0];
+    // avgCost = 1000.427, sellCost = 500213.5, sellRevenue = 600000 - 256 - 1800 = 597944
+    expect(h.soldShares).toBe(500);
+    expect(h.sellCost).toBeCloseTo(500213.5, 4);
+    expect(h.sellRevenue).toBe(597944);
+    expect(h.realizedPnL).toBeCloseTo(597944 - 500213.5, 4);
+    expect(h.cashDividends).toBe(3490);
+    expect(h.totalRealizedReturn).toBeCloseTo(597944 - 500213.5 + 3490, 4);
+    expect(r2026.summary.sellCount).toBe(1);
+  });
+
+  it('combines stock dividend par value and ETF 54C ratio in generateAutoDividendTransactions', () => {
+    const txs: Transaction[] = [
+      {
+        id: 'b-stock',
+        date: '2026-01-05',
+        symbol: '2887',
+        name: '台新金',
+        assetType: 'STOCK',
+        type: 'BUY',
+        price: 18,
+        shares: 10000,
+        fee: 77,
+        tax: 0,
+        cashDividend: 0,
+        note: '',
+      },
+      {
+        id: 'b-etf',
+        date: '2026-01-05',
+        symbol: '0056',
+        name: '元大高股息',
+        assetType: 'ETF',
+        type: 'BUY',
+        price: 38,
+        shares: 20000,
+        fee: 325,
+        tax: 0,
+        cashDividend: 0,
+        note: '',
+      },
+    ];
+
+    const auto = generateAutoDividendTransactions(
+      txs,
+      {
+        '2887': [
+          {
+            id: '2887-2026',
+            year: '115年',
+            exDividendDate: '2026-07-10',
+            paymentDate: '2026-08-10',
+            cashDividendPerShare: 1.5, // 15,000
+            stockDividendPerShare: 0.6, // 600 shares -> face value 6,000; total = 21,000 -> NHI = 443
+            source: 'FINMIND',
+          },
+        ],
+        '0056': [
+          {
+            id: '0056-2026',
+            year: '115年',
+            exDividendDate: '2026-10-22',
+            paymentDate: '2026-11-11',
+            cashDividendPerShare: 1.72, // 34,400
+            stockDividendPerShare: 0,
+            ratio54C: 17.97, // 54C = 6,181 < 20,000 -> NHI = 0
+            source: 'FINMIND',
+          },
+        ],
+      },
+      '2026-12-28',
+    );
+
+    const stockCash = auto.find((t) => t.symbol === '2887' && t.type === 'CASH_DIVIDEND');
+    expect(stockCash?.cashDividend).toBe(15000);
+    expect(stockCash?.tax).toBe(443);
+
+    const etfCash = auto.find((t) => t.symbol === '0056' && t.type === 'CASH_DIVIDEND');
+    expect(etfCash?.cashDividend).toBe(34400);
+    expect(etfCash?.tax).toBe(0);
   });
 });

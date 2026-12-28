@@ -16,6 +16,7 @@ export interface DividendEvent {
   paymentDate: string;
   cashDividendPerShare: number;
   stockDividendPerShare: number;
+  ratio54C?: number | null;
   source: string;
 }
 
@@ -258,7 +259,7 @@ async function fetchDividendsFromFinMind(symbol: string): Promise<DividendEvent[
 
   const url = `https://api.finmindtrade.com/api/v4/data?dataset=TaiwanStockDividend&data_id=${encodeURIComponent(
     symbol,
-  )}&start_date=2018-01-01`;
+  )}&start_date=2005-01-01`;
   const res = await fetchJsonWithTimeout<FinMindDividendResponse>(url, 8000);
   if (!Array.isArray(res?.data)) return [];
 
@@ -341,6 +342,89 @@ async function fetchDividendsFromTwseOpenApi(symbol: string): Promise<DividendEv
 }
 
 /**
+ * Parse ETF 54C (dividend income) percentage map keyed by exDate (YYYY-MM-DD)
+ * from etfinfo.tw Nuxt SSR payload.
+ */
+export function parseNuxt54CMap(html: string): Map<string, number> {
+  const result = new Map<string, number>();
+  const match = html.match(/<script[^>]*id="__NUXT_DATA__"[^>]*>([\s\S]*?)<\/script>/);
+  if (!match) return result;
+
+  let arr: unknown;
+  try {
+    arr = JSON.parse(match[1]);
+  } catch {
+    return result;
+  }
+  if (!Array.isArray(arr)) return result;
+
+  const resolve = (val: unknown): unknown =>
+    typeof val === 'number' && Number.isInteger(val) && val >= 0 && val < arr.length
+      ? arr[val]
+      : val;
+
+  for (const item of arr) {
+    if (!item || typeof item !== 'object' || Array.isArray(item)) continue;
+    const obj = item as Record<string, unknown>;
+    if (!('exDate' in obj) || !('divComposition' in obj)) continue;
+
+    const exDate = resolve(obj.exDate);
+    if (typeof exDate !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(exDate)) continue;
+
+    const comp = resolve(obj.divComposition);
+    if (!comp || typeof comp !== 'object' || Array.isArray(comp)) continue;
+
+    const dividendPct = resolve((comp as Record<string, unknown>).dividend);
+    if (
+      typeof dividendPct === 'number' &&
+      Number.isFinite(dividendPct) &&
+      dividendPct >= 0 &&
+      dividendPct <= 100
+    ) {
+      result.set(exDate, Number(dividendPct.toFixed(2)));
+    }
+  }
+
+  return result;
+}
+
+async function fetchEtf54CMap(symbol: string): Promise<Map<string, number>> {
+  try {
+    const res = await fetch(`https://etfinfo.tw/etf/${encodeURIComponent(symbol)}`, {
+      signal: AbortSignal.timeout(6000),
+      headers: {
+        'User-Agent': 'Mozilla/5.0',
+        Accept: 'text/html',
+      },
+      cache: 'no-store',
+    });
+    if (!res.ok) return new Map();
+    const html = await res.text();
+    return parseNuxt54CMap(html);
+  } catch {
+    return new Map();
+  }
+}
+
+function match54CRatio(exDate: string, map54C: Map<string, number>): number | null {
+  if (map54C.size === 0 || !exDate) return null;
+  const exact = map54C.get(exDate);
+  if (exact !== undefined) return exact;
+
+  const targetMs = new Date(exDate).getTime();
+  if (!Number.isFinite(targetMs)) return null;
+  const threeDaysMs = 3 * 24 * 60 * 60 * 1000;
+
+  for (const [dateKey, pct] of map54C.entries()) {
+    const keyMs = new Date(dateKey).getTime();
+    if (Number.isFinite(keyMs) && Math.abs(keyMs - targetMs) <= threeDaysMs) {
+      return pct;
+    }
+  }
+  return null;
+}
+
+/**
  * Fetch historical cash and stock dividend events for a Taiwan stock/ETF symbol.
  */
 export async function fetchStockDividends(rawSymbol: string): Promise<DividendEvent[]> {
@@ -352,9 +436,22 @@ export async function fetchStockDividends(rawSymbol: string): Promise<DividendEv
     return cached.value;
   }
 
-  let events = await fetchDividendsFromFinMind(symbol);
+  const isEtf = inferAssetType(symbol) === 'ETF';
+  const [finMindEvents, map54C] = await Promise.all([
+    fetchDividendsFromFinMind(symbol),
+    isEtf ? fetchEtf54CMap(symbol) : Promise.resolve(new Map<string, number>()),
+  ]);
+
+  let events = finMindEvents;
   if (events.length === 0) {
     events = await fetchDividendsFromTwseOpenApi(symbol);
+  }
+
+  if (isEtf && map54C.size > 0) {
+    events = events.map((ev) => ({
+      ...ev,
+      ratio54C: match54CRatio(ev.exDividendDate, map54C),
+    }));
   }
 
   dividendCache.set(symbol, {

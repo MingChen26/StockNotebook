@@ -2,11 +2,11 @@ import type { Settings, StockNotebookDB } from '@/types/stock';
 import type { DividendEvent } from './twStockApi';
 
 export const LOCAL_STORAGE_KEY = 'stock_notebook_db_v1';
-export const DIVIDEND_CACHE_STORAGE_KEY = 'stock_notebook_dividends_cache_v1';
+export const DIVIDEND_CACHE_STORAGE_KEY = 'stock_notebook_dividends_cache_v2';
 
 export const DEFAULT_SETTINGS: Settings = {
   defaultFeeRate: 0.001425,
-  feeDiscount: 0.3,
+  feeDiscount: 1,
   minFee: 20,
   oddLotMinFee: 1,
   stockTaxRate: 0.003,
@@ -24,6 +24,14 @@ export function createEmptyDB(): StockNotebookDB {
   };
 }
 
+function healStoredDate(raw: string): string {
+  const trimmed = String(raw || '').trim();
+  const match = /^(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})$/.exec(trimmed);
+  if (!match) return trimmed;
+  const [, y, m, d] = match;
+  return `${y}-${m.padStart(2, '0')}-${d.padStart(2, '0')}`;
+}
+
 export function loadLocalDB(): StockNotebookDB {
   if (typeof window === 'undefined') {
     return createEmptyDB();
@@ -34,10 +42,17 @@ export function loadLocalDB(): StockNotebookDB {
       return createEmptyDB();
     }
     const parsed = JSON.parse(raw) as Partial<StockNotebookDB>;
+    const transactions = Array.isArray(parsed.transactions)
+      ? parsed.transactions.map((tx) => ({
+          ...tx,
+          date: healStoredDate(tx.date),
+          symbol: String(tx.symbol || '').trim().toUpperCase(),
+        }))
+      : [];
     return {
       version: parsed.version ?? 1,
       updatedAt: parsed.updatedAt ?? new Date().toISOString(),
-      transactions: Array.isArray(parsed.transactions) ? parsed.transactions : [],
+      transactions,
       settings: { ...DEFAULT_SETTINGS, ...(parsed.settings ?? {}) },
       marketPrices: parsed.marketPrices ?? {},
     };

@@ -52,6 +52,8 @@ export interface HoldingSummary {
   totalInvested: number;
   currentPrice: number;
   marketValue: number;
+  estimatedSellFee: number;
+  estimatedSellTax: number;
   unrealizedPnL: number;
   unrealizedPnLRate: number;
   realizedPnL: number;
@@ -76,4 +78,33 @@ export interface PortfolioResult {
   holdings: HoldingSummary[];
   summary: PortfolioSummary;
   computedTransactions: ComputedTransaction[];
+}
+
+export interface YearRealizedHolding {
+  symbol: string;
+  name: string;
+  assetType: AssetType;
+  soldShares: number;
+  sellCost: number;
+  sellRevenue: number;
+  realizedPnL: number;
+  realizedPnLRate: number;
+  cashDividends: number;
+  totalRealizedReturn: number;
+}
+
+export interface YearRealizedSummary {
+  year: string;
+  totalSellCost: number;
+  totalSellRevenue: number;
+  totalRealizedPnL: number;
+  totalCashDividends: number;
+  totalRealizedReturn: number;
+  realizedROI: number;
+  sellCount: number;
+}
+
+export interface YearRealizedResult {
+  holdings: YearRealizedHolding[];
+  summary: YearRealizedSummary;
 }
