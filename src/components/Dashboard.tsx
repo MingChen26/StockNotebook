@@ -197,6 +197,16 @@ export function Dashboard({ onOpenAddModal, onSelectSymbol }: DashboardProps) {
                     {selectedYear} 已實現報酬率{' '}
                     {formatPercent(yearRealized.summary.realizedROI)}
                   </span>
+                ) : yearRealized.summary.totalCashDividends > 0 &&
+                  yearRealized.summary.totalHoldingCostBasis > 0 ? (
+                  <span
+                    className={`tabular-nums inline-flex items-center rounded-full border px-2 py-0.5 font-semibold ${getPnLBadgeClass(
+                      yearRealized.summary.cashDividendYield,
+                    )}`}
+                  >
+                    {selectedYear} 現金殖利率{' '}
+                    {formatPercent(yearRealized.summary.cashDividendYield)}
+                  </span>
                 ) : (
                   <span className="text-slate-500">含賣出價差與當年現金股利</span>
                 )}
@@ -322,7 +332,14 @@ export function Dashboard({ onOpenAddModal, onSelectSymbol }: DashboardProps) {
                           )}
                         </td>
                         <td className="tabular-nums px-4 py-3.5 text-right font-medium text-rose-600">
-                          {formatCurrency(rh.cashDividends)}
+                          <div>{formatCurrency(rh.cashDividends)}</div>
+                          {rh.sellCost === 0 &&
+                            rh.cashDividends > 0 &&
+                            rh.holdingCostBasis > 0 && (
+                              <div className="text-[11px] font-medium text-rose-500">
+                                殖利率 {formatPercent(rh.cashDividendYield)}
+                              </div>
+                            )}
                         </td>
                         <td
                           className={`tabular-nums px-4 py-3.5 text-right font-bold ${getPnLColorClass(

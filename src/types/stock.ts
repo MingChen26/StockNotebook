@@ -90,6 +90,8 @@ export interface YearRealizedHolding {
   realizedPnL: number;
   realizedPnLRate: number;
   cashDividends: number;
+  holdingCostBasis: number;
+  cashDividendYield: number;
   totalRealizedReturn: number;
 }
 
@@ -99,6 +101,8 @@ export interface YearRealizedSummary {
   totalSellRevenue: number;
   totalRealizedPnL: number;
   totalCashDividends: number;
+  totalHoldingCostBasis: number;
+  cashDividendYield: number;
   totalRealizedReturn: number;
   realizedROI: number;
   sellCount: number;

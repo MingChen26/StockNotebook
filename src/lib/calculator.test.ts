@@ -955,3 +955,64 @@ describe('security & timeline integrity', () => {
     ).toBe('1PickedFileId456');
   });
 });
+
+describe('calculateRealizedByYear', () => {
+  it('computes cash dividend yield against holding cost basis when no sells occurred in the target year', () => {
+    const txs: Transaction[] = [
+      {
+        id: 'b1',
+        date: '2025-01-10',
+        symbol: '0056',
+        name: '元大高股息',
+        assetType: 'ETF',
+        type: 'BUY',
+        price: 30,
+        shares: 1000,
+        fee: 0,
+        tax: 0,
+        cashDividend: 0,
+        note: '',
+      },
+      {
+        id: 'b2',
+        date: '2025-02-10',
+        symbol: '2330',
+        name: '台積電',
+        assetType: 'STOCK',
+        type: 'BUY',
+        price: 1000,
+        shares: 100,
+        fee: 0,
+        tax: 0,
+        cashDividend: 0,
+        note: '',
+      },
+      {
+        id: 'd1',
+        date: '2026-07-15',
+        symbol: '0056',
+        name: '元大高股息',
+        assetType: 'ETF',
+        type: 'CASH_DIVIDEND',
+        price: 0,
+        shares: 0,
+        fee: 10,
+        tax: 0,
+        cashDividend: 1510,
+        note: '',
+      },
+    ];
+
+    const result = calculateRealizedByYear(txs, '2026');
+    expect(result.summary.totalSellCost).toBe(0);
+    expect(result.summary.totalCashDividends).toBe(1500);
+    // 0056 cost (30,000) + 2330 cost (100,000) = 130,000
+    expect(result.summary.totalHoldingCostBasis).toBe(130000);
+    expect(result.summary.cashDividendYield).toBeCloseTo((1500 / 130000) * 100, 6);
+
+    expect(result.holdings).toHaveLength(1);
+    expect(result.holdings[0].symbol).toBe('0056');
+    expect(result.holdings[0].holdingCostBasis).toBe(30000);
+    expect(result.holdings[0].cashDividendYield).toBeCloseTo(5, 6);
+  });
+});

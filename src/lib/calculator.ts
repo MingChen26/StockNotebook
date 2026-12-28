@@ -984,17 +984,24 @@ export function calculateRealizedByYear(
     totalSellRevenue: 0,
     totalRealizedPnL: 0,
     totalCashDividends: 0,
+    totalHoldingCostBasis: 0,
+    cashDividendYield: 0,
     totalRealizedReturn: 0,
     realizedROI: 0,
     sellCount,
   };
 
   for (const acc of accMap.values()) {
+    summary.totalHoldingCostBasis += acc.totalCost;
+
     if (acc.soldShares <= 0 && acc.cashDividends === 0) {
       continue;
     }
     const realizedPnLRate =
       acc.sellCost > 0 ? (acc.realizedPnL / acc.sellCost) * 100 : 0;
+    const holdingCostBasis = acc.totalCost;
+    const cashDividendYield =
+      holdingCostBasis > 0 ? (acc.cashDividends / holdingCostBasis) * 100 : 0;
     const totalRealizedReturn = acc.realizedPnL + acc.cashDividends;
 
     holdings.push({
@@ -1007,6 +1014,8 @@ export function calculateRealizedByYear(
       realizedPnL: acc.realizedPnL,
       realizedPnLRate,
       cashDividends: acc.cashDividends,
+      holdingCostBasis,
+      cashDividendYield,
       totalRealizedReturn,
     });
 
@@ -1018,6 +1027,10 @@ export function calculateRealizedByYear(
 
   summary.totalRealizedReturn =
     summary.totalRealizedPnL + summary.totalCashDividends;
+  summary.cashDividendYield =
+    summary.totalHoldingCostBasis > 0
+      ? (summary.totalCashDividends / summary.totalHoldingCostBasis) * 100
+      : 0;
   summary.realizedROI =
     summary.totalSellCost > 0
       ? (summary.totalRealizedReturn / summary.totalSellCost) * 100

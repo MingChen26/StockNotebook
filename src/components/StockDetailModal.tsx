@@ -49,6 +49,8 @@ export function StockDetailModal({
         sellRevenue: 0,
         realizedPnL: 0,
         cashDividends: 0,
+        holdingCostBasis: 0,
+        cashDividendYield: 0,
         totalRealizedReturn: 0,
       }
     );
@@ -138,7 +140,12 @@ export function StockDetailModal({
               <div>
                 <div className="text-xs text-slate-500">
                   {selectedYear} 總收益 (含息)
-                  {yearRealizedHolding.sellCost > 0 ? ' / 報酬率' : ''}
+                  {yearRealizedHolding.sellCost > 0
+                    ? ' / 報酬率'
+                    : yearRealizedHolding.cashDividends > 0 &&
+                        yearRealizedHolding.holdingCostBasis > 0
+                      ? ' / 現金殖利率'
+                      : ''}
                 </div>
                 <div
                   className={`tabular-nums mt-0.5 text-sm font-bold ${getPnLColorClass(
@@ -146,11 +153,15 @@ export function StockDetailModal({
                   )}`}
                 >
                   {formatSignedCurrency(yearRealizedHolding.totalRealizedReturn)}
-                  {yearRealizedHolding.sellCost > 0 &&
-                    ` (${formatPercent(
-                      (yearRealizedHolding.totalRealizedReturn / yearRealizedHolding.sellCost) *
-                        100,
-                    )})`}
+                  {yearRealizedHolding.sellCost > 0
+                    ? ` (${formatPercent(
+                        (yearRealizedHolding.totalRealizedReturn / yearRealizedHolding.sellCost) *
+                          100,
+                      )})`
+                    : yearRealizedHolding.cashDividends > 0 &&
+                        yearRealizedHolding.holdingCostBasis > 0
+                      ? ` (${formatPercent(yearRealizedHolding.cashDividendYield)})`
+                      : ''}
                 </div>
               </div>
             </>
