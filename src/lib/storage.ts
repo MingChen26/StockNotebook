@@ -1,0 +1,154 @@
+import type { Settings, StockNotebookDB } from '@/types/stock';
+import type { DividendEvent } from './twStockApi';
+
+export const LOCAL_STORAGE_KEY = 'stock_notebook_db_v1';
+export const DIVIDEND_CACHE_STORAGE_KEY = 'stock_notebook_dividends_cache_v1';
+
+export const DEFAULT_SETTINGS: Settings = {
+  defaultFeeRate: 0.001425,
+  feeDiscount: 0.3,
+  minFee: 20,
+  oddLotMinFee: 1,
+  stockTaxRate: 0.003,
+  etfTaxRate: 0.001,
+  bondEtfTaxRate: 0,
+};
+
+export function createEmptyDB(): StockNotebookDB {
+  return {
+    version: 1,
+    updatedAt: new Date().toISOString(),
+    transactions: [],
+    settings: { ...DEFAULT_SETTINGS },
+    marketPrices: {},
+  };
+}
+
+export function loadLocalDB(): StockNotebookDB {
+  if (typeof window === 'undefined') {
+    return createEmptyDB();
+  }
+  try {
+    const raw = window.localStorage.getItem(LOCAL_STORAGE_KEY);
+    if (!raw) {
+      return createEmptyDB();
+    }
+    const parsed = JSON.parse(raw) as Partial<StockNotebookDB>;
+    return {
+      version: parsed.version ?? 1,
+      updatedAt: parsed.updatedAt ?? new Date().toISOString(),
+      transactions: Array.isArray(parsed.transactions) ? parsed.transactions : [],
+      settings: { ...DEFAULT_SETTINGS, ...(parsed.settings ?? {}) },
+      marketPrices: parsed.marketPrices ?? {},
+    };
+  } catch {
+    return createEmptyDB();
+  }
+}
+
+export function saveLocalDB(db: StockNotebookDB): void {
+  if (typeof window === 'undefined') {
+    return;
+  }
+  try {
+    window.localStorage.setItem(LOCAL_STORAGE_KEY, JSON.stringify(db));
+  } catch {
+    // Ignore storage quota errors in restricted environments
+  }
+}
+
+export function loadDividendCache(): Record<string, DividendEvent[]> {
+  if (typeof window === 'undefined') {
+    return {};
+  }
+  try {
+    const raw = window.localStorage.getItem(DIVIDEND_CACHE_STORAGE_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw) as Record<string, DividendEvent[]>;
+    return parsed && typeof parsed === 'object' ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
+export function saveDividendCache(cache: Record<string, DividendEvent[]>): void {
+  if (typeof window === 'undefined') {
+    return;
+  }
+  try {
+    window.localStorage.setItem(DIVIDEND_CACHE_STORAGE_KEY, JSON.stringify(cache));
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
+export function createSampleDB(): StockNotebookDB {
+  return {
+    version: 1,
+    updatedAt: new Date().toISOString(),
+    settings: { ...DEFAULT_SETTINGS },
+    marketPrices: {
+      '2330': 2120,
+      '0050': 89.25,
+      '2884': 28.4,
+    },
+    transactions: [
+      {
+        id: 'sample-1',
+        date: '2025-01-15',
+        symbol: '2330',
+        name: '台積電',
+        assetType: 'STOCK',
+        type: 'BUY',
+        price: 1080,
+        shares: 1000,
+        fee: 923,
+        tax: 0,
+        cashDividend: 0,
+        note: '長期核心持股建倉',
+      },
+      {
+        id: 'sample-2',
+        date: '2025-04-10',
+        symbol: '0050',
+        name: '元大台灣50',
+        assetType: 'ETF',
+        type: 'BUY',
+        price: 185,
+        shares: 2000,
+        fee: 316,
+        tax: 0,
+        cashDividend: 0,
+        note: '市值型 ETF 定期投入',
+      },
+      {
+        id: 'sample-3',
+        date: '2025-06-20',
+        symbol: '2884',
+        name: '玉山金',
+        assetType: 'STOCK',
+        type: 'BUY',
+        price: 27,
+        shares: 5000,
+        fee: 115,
+        tax: 0,
+        cashDividend: 0,
+        note: '金融存股部位',
+      },
+      {
+        id: 'sample-4',
+        date: '2026-10-05',
+        symbol: '2330',
+        name: '台積電',
+        assetType: 'STOCK',
+        type: 'SELL',
+        price: 1950,
+        shares: 200,
+        fee: 333,
+        tax: 1170,
+        cashDividend: 0,
+        note: '部分獲利了結',
+      },
+    ],
+  };
+}

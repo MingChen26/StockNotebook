@@ -1,0 +1,506 @@
+'use client';
+
+import React, {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
+import { SessionProvider, useSession } from 'next-auth/react';
+import {
+  calculatePortfolio,
+  generateAutoDividendTransactions,
+} from '@/lib/calculator';
+import {
+  createEmptyDB,
+  createSampleDB,
+  DEFAULT_SETTINGS,
+  loadDividendCache,
+  loadLocalDB,
+  saveDividendCache,
+  saveLocalDB,
+} from '@/lib/storage';
+import type { DividendEvent } from '@/lib/twStockApi';
+import type {
+  PortfolioResult,
+  Settings,
+  StockNotebookDB,
+  Transaction,
+} from '@/types/stock';
+
+export type SyncStatus = 'local' | 'syncing' | 'synced' | 'error' | 'conflict';
+
+interface NotebookContextValue {
+  db: StockNotebookDB;
+  allTransactions: Transaction[];
+  portfolio: PortfolioResult;
+  syncStatus: SyncStatus;
+  syncError: string | null;
+  lastSyncedAt: string | null;
+  googleAuthConfigured: boolean;
+  isAuthenticated: boolean;
+  userEmail: string | null;
+  conflictRemoteDb: StockNotebookDB | null;
+  dividendsLoading: boolean;
+  autoDividendCount: number;
+  refreshDividends: () => Promise<void>;
+  addTransaction: (tx: Omit<Transaction, 'id'> & { id?: string }) => void;
+  updateTransaction: (tx: Transaction) => void;
+  deleteTransaction: (id: string) => void;
+  updateSettings: (settings: Settings) => void;
+  updateMarketPrice: (symbol: string, price: number) => void;
+  importData: (
+    incoming: Partial<StockNotebookDB> & { transactions: Transaction[] },
+    mode: 'replace' | 'merge',
+  ) => void;
+  loadSampleData: () => void;
+  clearAllData: () => void;
+  syncNow: (force?: boolean) => Promise<void>;
+  resolveConflictUseRemote: () => void;
+  resolveConflictUseLocal: () => Promise<void>;
+}
+
+const NotebookContext = createContext<NotebookContextValue | null>(null);
+
+function generateId(): string {
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+    return crypto.randomUUID();
+  }
+  return `tx-${Date.now()}-${Math.random().toString(36).slice(2, 9)}`;
+}
+
+function NotebookProviderInner({ children }: { children: React.ReactNode }) {
+  const { data: session, status: sessionStatus } = useSession();
+  const [db, setDb] = useState<StockNotebookDB>(() => createEmptyDB());
+  const [hydrated, setHydrated] = useState(false);
+  const [googleAuthConfigured, setGoogleAuthConfigured] = useState(false);
+  const [syncStatus, setSyncStatus] = useState<SyncStatus>('local');
+  const [syncError, setSyncError] = useState<string | null>(null);
+  const [lastSyncedAt, setLastSyncedAt] = useState<string | null>(null);
+  const [driveFileId, setDriveFileId] = useState<string | null>(null);
+  const [conflictRemoteDb, setConflictRemoteDb] = useState<StockNotebookDB | null>(null);
+  const [dividendsBySymbol, setDividendsBySymbol] = useState<Record<string, DividendEvent[]>>({});
+  const [dividendsLoading, setDividendsLoading] = useState(false);
+  const fetchedSymbolsRef = useRef<Set<string>>(new Set());
+  const syncTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const initialDrivePullDone = useRef(false);
+
+  const isAuthenticated = sessionStatus === 'authenticated' && Boolean(session?.user);
+
+  useEffect(() => {
+    const loaded = loadLocalDB();
+    setDb(loaded);
+    const cachedDividends = loadDividendCache();
+    setDividendsBySymbol(cachedDividends);
+    setHydrated(true);
+
+    fetch('/api/config')
+      .then((res) => res.json())
+      .then((cfg: { googleAuthConfigured?: boolean }) => {
+        setGoogleAuthConfigured(Boolean(cfg.googleAuthConfigured));
+      })
+      .catch(() => {
+        setGoogleAuthConfigured(false);
+      });
+  }, []);
+
+  const pushToDrive = useCallback(
+    async (nextDb: StockNotebookDB, force = false) => {
+      if (!isAuthenticated) return;
+      setSyncStatus('syncing');
+      setSyncError(null);
+      try {
+        const res = await fetch('/api/drive/sync', {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            data: nextDb,
+            fileId: driveFileId,
+            lastSyncedAt,
+            force,
+          }),
+        });
+
+        if (res.status === 409) {
+          const conflict = (await res.json()) as {
+            remoteData: StockNotebookDB;
+            fileId?: string;
+          };
+          setConflictRemoteDb(conflict.remoteData);
+          if (conflict.fileId) setDriveFileId(conflict.fileId);
+          setSyncStatus('conflict');
+          setSyncError('雲端資料較新，請選擇要保留的版本');
+          return;
+        }
+
+        if (!res.ok) {
+          const err = (await res.json()) as { error?: string };
+          throw new Error(err.error || '同步失敗');
+        }
+
+        const saved = (await res.json()) as { fileId: string; updatedAt: string };
+        setDriveFileId(saved.fileId);
+        setLastSyncedAt(saved.updatedAt);
+        setConflictRemoteDb(null);
+        setSyncStatus('synced');
+      } catch (err) {
+        setSyncStatus('error');
+        setSyncError(err instanceof Error ? err.message : '雲端同步失敗');
+      }
+    },
+    [driveFileId, isAuthenticated, lastSyncedAt],
+  );
+
+  // Pull from Google Drive once on sign-in
+  useEffect(() => {
+    if (!hydrated) return;
+    if (!isAuthenticated) {
+      initialDrivePullDone.current = false;
+      setSyncStatus('local');
+      return;
+    }
+    if (initialDrivePullDone.current) return;
+    initialDrivePullDone.current = true;
+
+    const pull = async () => {
+      setSyncStatus('syncing');
+      setSyncError(null);
+      try {
+        const res = await fetch('/api/drive/sync');
+        if (!res.ok) {
+          const err = (await res.json()) as { error?: string };
+          throw new Error(err.error || '無法讀取 Google Drive 資料');
+        }
+        const payload = (await res.json()) as {
+          fileId: string | null;
+          data: StockNotebookDB;
+        };
+        setDriveFileId(payload.fileId);
+
+        const localDb = loadLocalDB();
+        const remoteCount = payload.data.transactions?.length ?? 0;
+        const localCount = localDb.transactions?.length ?? 0;
+
+        if (remoteCount === 0 && localCount > 0) {
+          // Local has data and Drive is fresh: upload local data
+          await pushToDrive(localDb, true);
+          return;
+        }
+
+        if (
+          localCount > 0 &&
+          remoteCount > 0 &&
+          new Date(localDb.updatedAt).getTime() > new Date(payload.data.updatedAt).getTime()
+        ) {
+          setConflictRemoteDb(payload.data);
+          setSyncStatus('conflict');
+          setSyncError('偵測到本機與雲端皆有資料，請選擇同步方向');
+          return;
+        }
+
+        const merged: StockNotebookDB = {
+          version: payload.data.version ?? 1,
+          updatedAt: payload.data.updatedAt ?? new Date().toISOString(),
+          transactions: payload.data.transactions ?? [],
+          settings: { ...DEFAULT_SETTINGS, ...(payload.data.settings ?? {}) },
+          marketPrices: payload.data.marketPrices ?? {},
+        };
+        setDb(merged);
+        saveLocalDB(merged);
+        setLastSyncedAt(merged.updatedAt);
+        setSyncStatus('synced');
+      } catch (err) {
+        setSyncStatus('error');
+        setSyncError(err instanceof Error ? err.message : '雲端讀取失敗');
+      }
+    };
+
+    void pull();
+  }, [hydrated, isAuthenticated, pushToDrive]);
+
+  const commitDb = useCallback(
+    (updater: (prev: StockNotebookDB) => StockNotebookDB) => {
+      setDb((prev) => {
+        const next: StockNotebookDB = {
+          ...updater(prev),
+          version: 1,
+          updatedAt: new Date().toISOString(),
+        };
+        saveLocalDB(next);
+
+        if (isAuthenticated) {
+          if (syncTimerRef.current) {
+            clearTimeout(syncTimerRef.current);
+          }
+          syncTimerRef.current = setTimeout(() => {
+            void pushToDrive(next, false);
+          }, 800);
+        }
+        return next;
+      });
+    },
+    [isAuthenticated, pushToDrive],
+  );
+
+  const addTransaction = useCallback(
+    (tx: Omit<Transaction, 'id'> & { id?: string }) => {
+      const newTx: Transaction = {
+        ...tx,
+        id: tx.id || generateId(),
+        symbol: tx.symbol.trim().toUpperCase(),
+      };
+      commitDb((prev) => ({
+        ...prev,
+        transactions: [...prev.transactions, newTx],
+      }));
+    },
+    [commitDb],
+  );
+
+  const updateTransaction = useCallback(
+    (tx: Transaction) => {
+      commitDb((prev) => ({
+        ...prev,
+        transactions: prev.transactions.map((item) =>
+          item.id === tx.id ? { ...tx, symbol: tx.symbol.trim().toUpperCase() } : item,
+        ),
+      }));
+    },
+    [commitDb],
+  );
+
+  const deleteTransaction = useCallback(
+    (id: string) => {
+      commitDb((prev) => ({
+        ...prev,
+        transactions: prev.transactions.filter((item) => item.id !== id),
+      }));
+    },
+    [commitDb],
+  );
+
+  const updateSettings = useCallback(
+    (settings: Settings) => {
+      commitDb((prev) => ({
+        ...prev,
+        settings,
+      }));
+    },
+    [commitDb],
+  );
+
+  const updateMarketPrice = useCallback(
+    (symbol: string, price: number) => {
+      const key = symbol.trim().toUpperCase();
+      commitDb((prev) => {
+        const nextPrices = { ...prev.marketPrices };
+        if (price > 0) {
+          nextPrices[key] = price;
+        } else {
+          delete nextPrices[key];
+        }
+        return {
+          ...prev,
+          marketPrices: nextPrices,
+        };
+      });
+    },
+    [commitDb],
+  );
+
+  const importData = useCallback(
+    (
+      incoming: Partial<StockNotebookDB> & { transactions: Transaction[] },
+      mode: 'replace' | 'merge',
+    ) => {
+      commitDb((prev) => {
+        if (mode === 'replace') {
+          return {
+            ...prev,
+            transactions: incoming.transactions,
+            settings: incoming.settings ?? prev.settings,
+            marketPrices: incoming.marketPrices ?? prev.marketPrices,
+          };
+        }
+        const map = new Map<string, Transaction>();
+        for (const item of prev.transactions) {
+          map.set(item.id, item);
+        }
+        for (const item of incoming.transactions) {
+          map.set(item.id, item);
+        }
+        return {
+          ...prev,
+          transactions: Array.from(map.values()),
+          marketPrices: { ...prev.marketPrices, ...(incoming.marketPrices ?? {}) },
+        };
+      });
+    },
+    [commitDb],
+  );
+
+  const loadSampleData = useCallback(() => {
+    const sample = createSampleDB();
+    commitDb(() => sample);
+  }, [commitDb]);
+
+  const clearAllData = useCallback(() => {
+    const empty = createEmptyDB();
+    commitDb(() => empty);
+  }, [commitDb]);
+
+  const syncNow = useCallback(
+    async (force = false) => {
+      await pushToDrive(db, force);
+    },
+    [db, pushToDrive],
+  );
+
+  const resolveConflictUseRemote = useCallback(() => {
+    if (!conflictRemoteDb) return;
+    const restored: StockNotebookDB = {
+      version: conflictRemoteDb.version ?? 1,
+      updatedAt: conflictRemoteDb.updatedAt ?? new Date().toISOString(),
+      transactions: conflictRemoteDb.transactions ?? [],
+      settings: { ...DEFAULT_SETTINGS, ...(conflictRemoteDb.settings ?? {}) },
+      marketPrices: conflictRemoteDb.marketPrices ?? {},
+    };
+    setDb(restored);
+    saveLocalDB(restored);
+    setLastSyncedAt(restored.updatedAt);
+    setConflictRemoteDb(null);
+    setSyncError(null);
+    setSyncStatus('synced');
+  }, [conflictRemoteDb]);
+
+  const resolveConflictUseLocal = useCallback(async () => {
+    await pushToDrive(db, true);
+  }, [db, pushToDrive]);
+
+  const fetchDividendsForSymbols = useCallback(async (symbols: string[]) => {
+    if (symbols.length === 0) return;
+    setDividendsLoading(true);
+    try {
+      const entries = await Promise.all(
+        symbols.map(async (sym) => {
+          try {
+            const res = await fetch(`/api/stock/dividends?symbol=${encodeURIComponent(sym)}`);
+            if (!res.ok) return [sym, null] as const;
+            const json = (await res.json()) as { dividends?: DividendEvent[] };
+            return [sym, json.dividends ?? []] as const;
+          } catch {
+            return [sym, null] as const;
+          }
+        }),
+      );
+
+      setDividendsBySymbol((prev) => {
+        const next = { ...prev };
+        for (const [sym, events] of entries) {
+          if (events !== null) {
+            next[sym] = events;
+          }
+        }
+        saveDividendCache(next);
+        return next;
+      });
+    } finally {
+      setDividendsLoading(false);
+    }
+  }, []);
+
+  // Automatically fetch online dividend events for any new symbols in transactions
+  useEffect(() => {
+    if (!hydrated) return;
+    const symbols = Array.from(
+      new Set(
+        db.transactions
+          .map((tx) => tx.symbol.trim().toUpperCase())
+          .filter(Boolean),
+      ),
+    );
+    const missing = symbols.filter((sym) => !fetchedSymbolsRef.current.has(sym));
+    if (missing.length === 0) return;
+    for (const sym of missing) {
+      fetchedSymbolsRef.current.add(sym);
+    }
+    void fetchDividendsForSymbols(missing);
+  }, [db.transactions, fetchDividendsForSymbols, hydrated]);
+
+  const refreshDividends = useCallback(async () => {
+    const symbols = Array.from(
+      new Set(
+        db.transactions
+          .map((tx) => tx.symbol.trim().toUpperCase())
+          .filter(Boolean),
+      ),
+    );
+    for (const sym of symbols) {
+      fetchedSymbolsRef.current.add(sym);
+    }
+    await fetchDividendsForSymbols(symbols);
+  }, [db.transactions, fetchDividendsForSymbols]);
+
+  const autoDividends = useMemo(
+    () => generateAutoDividendTransactions(db.transactions, dividendsBySymbol),
+    [db.transactions, dividendsBySymbol],
+  );
+
+  const allTransactions = useMemo(
+    () => [...db.transactions, ...autoDividends],
+    [autoDividends, db.transactions],
+  );
+
+  const portfolio = useMemo(
+    () => calculatePortfolio(allTransactions, db.marketPrices),
+    [allTransactions, db.marketPrices],
+  );
+
+  const value: NotebookContextValue = {
+    db,
+    allTransactions,
+    portfolio,
+    syncStatus,
+    syncError,
+    lastSyncedAt,
+    googleAuthConfigured,
+    isAuthenticated,
+    userEmail: session?.user?.email ?? null,
+    conflictRemoteDb,
+    dividendsLoading,
+    autoDividendCount: autoDividends.length,
+    refreshDividends,
+    addTransaction,
+    updateTransaction,
+    deleteTransaction,
+    updateSettings,
+    updateMarketPrice,
+    importData,
+    loadSampleData,
+    clearAllData,
+    syncNow,
+    resolveConflictUseRemote,
+    resolveConflictUseLocal,
+  };
+
+  return <NotebookContext.Provider value={value}>{children}</NotebookContext.Provider>;
+}
+
+export function Providers({ children }: { children: React.ReactNode }) {
+  return (
+    <SessionProvider>
+      <NotebookProviderInner>{children}</NotebookProviderInner>
+    </SessionProvider>
+  );
+}
+
+export function useNotebook(): NotebookContextValue {
+  const ctx = useContext(NotebookContext);
+  if (!ctx) {
+    throw new Error('useNotebook must be used within Providers');
+  }
+  return ctx;
+}
