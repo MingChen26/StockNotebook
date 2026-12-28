@@ -1,8 +1,8 @@
 'use client';
 
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { X } from 'lucide-react';
-import { isAutoDividendId } from '@/lib/calculator';
+import { calculateRealizedByYear, isAutoDividendId } from '@/lib/calculator';
 import { useNotebook } from './Providers';
 import {
   formatCurrency,
@@ -30,16 +30,32 @@ export function StockDetailModal({
   selectedYear = 'ALL',
   onClose,
 }: StockDetailModalProps) {
-  const { portfolio } = useNotebook();
+  const { allTransactions, portfolio } = useNotebook();
   const [showAllYears, setShowAllYears] = useState(false);
 
   useEffect(() => {
     setShowAllYears(selectedYear === 'ALL');
   }, [holding?.symbol, selectedYear]);
 
+  const isFilteredByYear = selectedYear !== 'ALL' && !showAllYears;
+
+  const yearRealizedHolding = useMemo(() => {
+    if (!holding || !isFilteredByYear) return null;
+    const result = calculateRealizedByYear(allTransactions, selectedYear);
+    return (
+      result.holdings.find((item) => item.symbol === holding.symbol) ?? {
+        soldShares: 0,
+        sellCost: 0,
+        sellRevenue: 0,
+        realizedPnL: 0,
+        cashDividends: 0,
+        totalRealizedReturn: 0,
+      }
+    );
+  }, [allTransactions, holding, isFilteredByYear, selectedYear]);
+
   if (!holding) return null;
 
-  const isFilteredByYear = selectedYear !== 'ALL' && !showAllYears;
   const txs = portfolio.computedTransactions
     .filter(
       (tx) =>
@@ -87,40 +103,95 @@ export function StockDetailModal({
         </div>
 
         <div className="grid grid-cols-2 gap-3 border-b border-slate-200 bg-slate-50 px-6 py-4 sm:grid-cols-4">
-          <div>
-            <div className="text-xs text-slate-500">持有股數 / 均價</div>
-            <div className="tabular-nums mt-0.5 text-sm font-bold text-slate-900">
-              {formatCurrency(holding.shares)} 股 / {formatCurrency(holding.avgCost, 2)}
-            </div>
-          </div>
-          <div>
-            <div className="text-xs text-slate-500">剩餘市值 / 成本</div>
-            <div className="tabular-nums mt-0.5 text-sm font-bold text-slate-900">
-              {formatCurrency(holding.marketValue)} / {formatCurrency(holding.totalCost)}
-            </div>
-          </div>
-          <div>
-            <div className="text-xs text-slate-500">已實現 / 未實現損益</div>
-            <div className="tabular-nums mt-0.5 text-sm font-bold">
-              <span className={getPnLColorClass(holding.realizedPnL)}>
-                {formatSignedCurrency(holding.realizedPnL)}
-              </span>
-              <span className="text-slate-400"> / </span>
-              <span className={getPnLColorClass(holding.unrealizedPnL)}>
-                {formatSignedCurrency(holding.unrealizedPnL)}
-              </span>
-            </div>
-          </div>
-          <div>
-            <div className="text-xs text-slate-500">總收益 (含息) / 報酬率</div>
-            <div
-              className={`tabular-nums mt-0.5 text-sm font-bold ${getPnLColorClass(
-                holding.totalReturn,
-              )}`}
-            >
-              {formatSignedCurrency(holding.totalReturn)} ({formatPercent(holding.roi)})
-            </div>
-          </div>
+          {isFilteredByYear && yearRealizedHolding ? (
+            <>
+              <div>
+                <div className="text-xs text-slate-500">{selectedYear} 賣出股數 / 成本</div>
+                <div className="tabular-nums mt-0.5 text-sm font-bold text-slate-900">
+                  {yearRealizedHolding.soldShares > 0
+                    ? `${formatCurrency(yearRealizedHolding.soldShares)} 股 / ${formatCurrency(yearRealizedHolding.sellCost)}`
+                    : '-'}
+                </div>
+              </div>
+              <div>
+                <div className="text-xs text-slate-500">{selectedYear} 賣出淨收入 / 現金股利</div>
+                <div className="tabular-nums mt-0.5 text-sm font-bold text-slate-900">
+                  {yearRealizedHolding.sellRevenue > 0
+                    ? formatCurrency(yearRealizedHolding.sellRevenue)
+                    : '-'}
+                  <span className="text-slate-400"> / </span>
+                  <span className="text-rose-600">
+                    {formatCurrency(yearRealizedHolding.cashDividends)}
+                  </span>
+                </div>
+              </div>
+              <div>
+                <div className="text-xs text-slate-500">{selectedYear} 已實現 / 未實現損益</div>
+                <div className="tabular-nums mt-0.5 text-sm font-bold">
+                  <span className={getPnLColorClass(yearRealizedHolding.realizedPnL)}>
+                    {formatSignedCurrency(yearRealizedHolding.realizedPnL)}
+                  </span>
+                  <span className="text-slate-400"> / </span>
+                  <span className="text-slate-400">-</span>
+                </div>
+              </div>
+              <div>
+                <div className="text-xs text-slate-500">
+                  {selectedYear} 總收益 (含息)
+                  {yearRealizedHolding.sellCost > 0 ? ' / 報酬率' : ''}
+                </div>
+                <div
+                  className={`tabular-nums mt-0.5 text-sm font-bold ${getPnLColorClass(
+                    yearRealizedHolding.totalRealizedReturn,
+                  )}`}
+                >
+                  {formatSignedCurrency(yearRealizedHolding.totalRealizedReturn)}
+                  {yearRealizedHolding.sellCost > 0 &&
+                    ` (${formatPercent(
+                      (yearRealizedHolding.totalRealizedReturn / yearRealizedHolding.sellCost) *
+                        100,
+                    )})`}
+                </div>
+              </div>
+            </>
+          ) : (
+            <>
+              <div>
+                <div className="text-xs text-slate-500">持有股數 / 均價</div>
+                <div className="tabular-nums mt-0.5 text-sm font-bold text-slate-900">
+                  {formatCurrency(holding.shares)} 股 / {formatCurrency(holding.avgCost, 2)}
+                </div>
+              </div>
+              <div>
+                <div className="text-xs text-slate-500">剩餘市值 / 成本</div>
+                <div className="tabular-nums mt-0.5 text-sm font-bold text-slate-900">
+                  {formatCurrency(holding.marketValue)} / {formatCurrency(holding.totalCost)}
+                </div>
+              </div>
+              <div>
+                <div className="text-xs text-slate-500">已實現 / 未實現損益</div>
+                <div className="tabular-nums mt-0.5 text-sm font-bold">
+                  <span className={getPnLColorClass(holding.realizedPnL)}>
+                    {formatSignedCurrency(holding.realizedPnL)}
+                  </span>
+                  <span className="text-slate-400"> / </span>
+                  <span className={getPnLColorClass(holding.unrealizedPnL)}>
+                    {formatSignedCurrency(holding.unrealizedPnL)}
+                  </span>
+                </div>
+              </div>
+              <div>
+                <div className="text-xs text-slate-500">總收益 (含息) / 報酬率</div>
+                <div
+                  className={`tabular-nums mt-0.5 text-sm font-bold ${getPnLColorClass(
+                    holding.totalReturn,
+                  )}`}
+                >
+                  {formatSignedCurrency(holding.totalReturn)} ({formatPercent(holding.roi)})
+                </div>
+              </div>
+            </>
+          )}
         </div>
 
         <div className="flex-1 overflow-auto p-6">
