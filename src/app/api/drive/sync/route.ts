@@ -2,6 +2,7 @@ import { getToken } from 'next-auth/jwt';
 import { NextRequest, NextResponse } from 'next/server';
 import { getAuthSecret } from '@/lib/auth';
 import {
+  createDbFileInDrive,
   DriveFileAccessError,
   readDbFromDrive,
   writeDbToDrive,
@@ -107,6 +108,40 @@ export async function PUT(request: NextRequest) {
       return NextResponse.json({ error: err.message }, { status: err.status });
     }
     const message = err instanceof Error ? err.message : 'Failed to write Google Drive';
+    return NextResponse.json({ error: message }, { status: 500 });
+  }
+}
+
+export async function POST(request: NextRequest) {
+  const token = await getToken({ req: request, secret: getAuthSecret() });
+  if (!token?.accessToken) {
+    return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+  }
+  if (token.error) {
+    return NextResponse.json({ error: token.error }, { status: 401 });
+  }
+
+  try {
+    const payload = (await request.json().catch(() => ({}))) as {
+      data?: unknown;
+      fileName?: string;
+    };
+    const dbToSave = isValidDbPayload(payload.data)
+      ? payload.data
+      : createEmptyDB();
+    const fileName =
+      typeof payload.fileName === 'string' && payload.fileName.trim()
+        ? payload.fileName.trim()
+        : 'stock_notebook_db.json';
+
+    const created = await createDbFileInDrive(
+      token.accessToken,
+      dbToSave,
+      fileName,
+    );
+    return NextResponse.json(created);
+  } catch (err) {
+    const message = err instanceof Error ? err.message : 'Failed to create Google Drive file';
     return NextResponse.json({ error: message }, { status: 500 });
   }
 }

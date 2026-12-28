@@ -15,9 +15,9 @@ import {
 import type { DividendEvent } from './twStockApi';
 import { inferAssetType, isValidStockSymbol } from './twStockApi';
 import {
-  assertAllowedDriveFileId,
   DriveFileAccessError,
   extractDriveFileId,
+  resolveTargetDriveFileId,
 } from './googleDrive';
 import { exportTransactionsToCsv, parseTransactionsFromCsv } from './csv';
 import { DEFAULT_SETTINGS } from './storage';
@@ -944,17 +944,14 @@ describe('security & timeline integrity', () => {
     expect(validateSymbolTimeline(deleted, '2330').valid).toBe(false);
   });
 
-  it('restricts Drive access strictly to configured GOOGLE_DRIVE_FILE_ID', () => {
-    expect(() => assertAllowedDriveFileId(null, '')).toThrow(DriveFileAccessError);
-    expect(assertAllowedDriveFileId(null, '1AllowedFileId123')).toBe('1AllowedFileId123');
+  it('resolves Drive target fileId from explicit picker selection or env fallback', () => {
+    expect(() => resolveTargetDriveFileId(null, '')).toThrow(DriveFileAccessError);
+    expect(resolveTargetDriveFileId(null, '1EnvFileId123')).toBe('1EnvFileId123');
     expect(
-      assertAllowedDriveFileId(
-        'https://drive.google.com/file/d/1AllowedFileId123/view',
-        '1AllowedFileId123',
+      resolveTargetDriveFileId(
+        'https://drive.google.com/file/d/1PickedFileId456/view',
+        '1EnvFileId123',
       ),
-    ).toBe('1AllowedFileId123');
-    expect(() =>
-      assertAllowedDriveFileId('1OtherFileId999', '1AllowedFileId123'),
-    ).toThrow(DriveFileAccessError);
+    ).toBe('1PickedFileId456');
   });
 });

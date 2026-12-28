@@ -15,6 +15,15 @@ export function getAuthSecret(): string | undefined {
   );
 }
 
+export function getGoogleAppId(): string {
+  if (process.env.GOOGLE_APP_ID?.trim()) {
+    return process.env.GOOGLE_APP_ID.trim();
+  }
+  const clientId = process.env.GOOGLE_CLIENT_ID ?? '';
+  const match = clientId.match(/^(\d+)-/);
+  return match ? match[1] : '';
+}
+
 async function refreshAccessToken(token: JWT): Promise<JWT> {
   try {
     if (!token.refreshToken || !process.env.GOOGLE_CLIENT_ID || !process.env.GOOGLE_CLIENT_SECRET) {
@@ -64,7 +73,7 @@ const providers = isGoogleAuthConfigured()
         clientSecret: process.env.GOOGLE_CLIENT_SECRET as string,
         authorization: {
           params: {
-            scope: 'openid email profile https://www.googleapis.com/auth/drive',
+            scope: 'openid email profile https://www.googleapis.com/auth/drive.file',
             access_type: 'offline',
             prompt: 'consent',
             response_type: 'code',

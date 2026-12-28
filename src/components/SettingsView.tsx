@@ -2,7 +2,18 @@
 
 import React, { useEffect, useState } from 'react';
 import { signIn } from 'next-auth/react';
-import { Save, RotateCcw, Cloud, RefreshCw, Sparkles, Trash2, Check, ExternalLink } from 'lucide-react';
+import {
+  Save,
+  RotateCcw,
+  Cloud,
+  RefreshCw,
+  Sparkles,
+  Trash2,
+  Check,
+  ExternalLink,
+  FolderOpen,
+  FilePlus2,
+} from 'lucide-react';
 import { calculateFee, calculateTax } from '@/lib/calculator';
 import { formatCurrency } from '@/lib/format';
 import { DEFAULT_SETTINGS } from '@/lib/storage';
@@ -17,12 +28,15 @@ export function SettingsView() {
     syncError,
     lastSyncedAt,
     googleAuthConfigured,
-    driveFileConfigured,
+    googlePickerConfigured,
     isAuthenticated,
     userEmail,
     conflictRemoteDb,
     activeDriveFileId,
     activeDriveFileName,
+    pickDriveFile,
+    createNewDriveFile,
+    selectDriveFileById,
     syncNow,
     resolveConflictUseRemote,
     resolveConflictUseLocal,
@@ -31,6 +45,7 @@ export function SettingsView() {
   } = useNotebook();
 
   const [form, setForm] = useState<Settings>(db.settings);
+  const [manualFileInput, setManualFileInput] = useState('');
   const [savedNotice, setSavedNotice] = useState(false);
   const [confirmClear, setConfirmClear] = useState(false);
 
@@ -210,10 +225,10 @@ export function SettingsView() {
             </div>
             <div>
               <h2 className="text-base font-bold text-slate-900">
-                Google Drive 雲端同步（鎖定單一指定檔案）
+                Google Drive 雲端同步（最小權限 drive.file）
               </h2>
               <p className="mt-0.5 text-xs text-slate-500">
-                為確保雲端硬碟安全，本系統僅允許讀寫環境變數 <code className="rounded bg-slate-100 px-1 py-0.5">GOOGLE_DRIVE_FILE_ID</code> 指定的單一檔案，禁止存取其他任何檔案。
+                僅存取您透過 Google 選檔視窗授權或由本 App 建立的單一檔案，不會存取您雲端硬碟的其他任何檔案。
               </p>
             </div>
           </div>
@@ -227,20 +242,8 @@ export function SettingsView() {
               </div>
               <p>
                 若需啟用 Google 登入與雲端硬碟同步，請於 `.env.local` 或 Vercel 環境變數中設定{' '}
-                <code className="rounded bg-slate-200 px-1 py-0.5">GOOGLE_CLIENT_ID</code>、
-                <code className="rounded bg-slate-200 px-1 py-0.5">GOOGLE_CLIENT_SECRET</code> 與{' '}
-                <code className="rounded bg-slate-200 px-1 py-0.5">GOOGLE_DRIVE_FILE_ID</code>。
-              </p>
-            </div>
-          ) : !driveFileConfigured ? (
-            <div className="space-y-1.5 text-xs text-amber-800">
-              <div className="font-semibold">
-                尚未設定 GOOGLE_DRIVE_FILE_ID，已停用雲端讀寫
-              </div>
-              <p>
-                請於 `.env.local` 或 Vercel 環境變數設定目標檔案的{' '}
-                <code className="rounded bg-amber-100 px-1 py-0.5">GOOGLE_DRIVE_FILE_ID</code>{' '}
-                後重新部署，系統只會讀寫該指定檔案。
+                <code className="rounded bg-slate-200 px-1 py-0.5">GOOGLE_CLIENT_ID</code> 與{' '}
+                <code className="rounded bg-slate-200 px-1 py-0.5">GOOGLE_CLIENT_SECRET</code>。
               </p>
             </div>
           ) : !isAuthenticated ? (
@@ -263,7 +266,7 @@ export function SettingsView() {
                   已連結帳號：<span className="font-semibold">{userEmail}</span>
                   {activeDriveFileId && (
                     <span className="ml-2 inline-flex items-center gap-1 text-slate-600">
-                      · 鎖定檔案：
+                      · 授權檔案：
                       <span className="font-semibold text-slate-900">
                         {activeDriveFileName || activeDriveFileId}
                       </span>
@@ -283,16 +286,74 @@ export function SettingsView() {
                     </span>
                   )}
                 </div>
+                {activeDriveFileId && (
+                  <button
+                    type="button"
+                    onClick={() => void syncNow(false)}
+                    disabled={syncStatus === 'syncing'}
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-100 disabled:opacity-50"
+                  >
+                    <RefreshCw
+                      className={`h-3.5 w-3.5 ${syncStatus === 'syncing' ? 'animate-spin' : ''}`}
+                    />
+                    立即同步
+                  </button>
+                )}
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2 pt-1">
                 <button
                   type="button"
-                  onClick={() => void syncNow(false)}
-                  disabled={syncStatus === 'syncing'}
-                  className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-100 disabled:opacity-50"
+                  onClick={() => void pickDriveFile()}
+                  disabled={!googlePickerConfigured || syncStatus === 'syncing'}
+                  title={
+                    googlePickerConfigured
+                      ? '開啟 Google Drive 選檔視窗授權單一檔案'
+                      : '需先於環境變數設定 GOOGLE_API_KEY 才能開啟 Google 選檔視窗'
+                  }
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-slate-900 px-3.5 py-2 text-xs font-semibold text-white hover:bg-slate-800 disabled:cursor-not-allowed disabled:opacity-50"
                 >
-                  <RefreshCw
-                    className={`h-3.5 w-3.5 ${syncStatus === 'syncing' ? 'animate-spin' : ''}`}
-                  />
-                  立即同步
+                  <FolderOpen className="h-3.5 w-3.5" />
+                  從 Google Drive 選擇檔案
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void createNewDriveFile()}
+                  disabled={syncStatus === 'syncing'}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-100 disabled:opacity-50"
+                >
+                  <FilePlus2 className="h-3.5 w-3.5" />
+                  建立新的同步檔案
+                </button>
+              </div>
+
+              {!googlePickerConfigured && (
+                <p className="text-[11px] text-slate-500">
+                  提示：若要使用「從 Google Drive 選擇檔案」視窗，請於環境變數設定{' '}
+                  <code className="rounded bg-slate-200 px-1 py-0.5">GOOGLE_API_KEY</code>
+                  （並於 Google Cloud Console 啟用 Google Picker API）。
+                </p>
+              )}
+
+              <div className="flex flex-wrap items-center gap-2 border-t border-slate-200 pt-3">
+                <input
+                  type="text"
+                  value={manualFileInput}
+                  onChange={(e) => setManualFileInput(e.target.value)}
+                  placeholder="若已授權過該檔案，也可貼上連結或 File ID 切換"
+                  className="min-w-[220px] flex-1 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs text-slate-900 focus:border-blue-500 focus:outline-none"
+                />
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (manualFileInput.trim()) {
+                      void selectDriveFileById(manualFileInput);
+                    }
+                  }}
+                  disabled={!manualFileInput.trim() || syncStatus === 'syncing'}
+                  className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-100 disabled:opacity-50"
+                >
+                  切換檔案
                 </button>
               </div>
 
