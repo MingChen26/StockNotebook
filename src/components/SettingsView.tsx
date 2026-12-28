@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { signIn } from 'next-auth/react';
 import {
   Save,
@@ -13,12 +13,95 @@ import {
   ExternalLink,
   FolderOpen,
   FilePlus2,
+  ChevronDown,
+  ChevronRight,
+  SlidersHorizontal,
+  Upload,
+  FileSpreadsheet,
+  FileJson,
+  Database,
 } from 'lucide-react';
 import { calculateFee, calculateTax } from '@/lib/calculator';
+import {
+  exportTransactionsToCsv,
+  parseDatabaseJson,
+  parseTransactionsFromCsv,
+} from '@/lib/csv';
 import { formatCurrency } from '@/lib/format';
 import { DEFAULT_SETTINGS } from '@/lib/storage';
 import { useNotebook } from './Providers';
 import type { Settings } from '@/types/stock';
+
+function triggerDownload(filename: string, content: string, mimeType: string) {
+  const blob = new Blob([content], { type: mimeType });
+  const url = URL.createObjectURL(blob);
+  const anchor = document.createElement('a');
+  anchor.href = url;
+  anchor.download = filename;
+  document.body.appendChild(anchor);
+  anchor.click();
+  document.body.removeChild(anchor);
+  URL.revokeObjectURL(url);
+}
+
+interface CollapsibleSectionProps {
+  title: string;
+  description: string;
+  icon: React.ReactNode;
+  summary?: string;
+  defaultOpen?: boolean;
+  children: React.ReactNode;
+}
+
+function CollapsibleSection({
+  title,
+  description,
+  icon,
+  summary,
+  defaultOpen = false,
+  children,
+}: CollapsibleSectionProps) {
+  const [open, setOpen] = useState(defaultOpen);
+
+  return (
+    <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
+      <button
+        type="button"
+        onClick={() => setOpen((prev) => !prev)}
+        aria-expanded={open}
+        className="flex w-full items-center justify-between gap-3 px-5 py-4 text-left transition-colors hover:bg-slate-50 sm:px-6"
+      >
+        <div className="flex min-w-0 items-center gap-3">
+          <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-slate-100 text-slate-700">
+            {icon}
+          </div>
+          <div className="min-w-0">
+            <h2 className="text-base font-bold text-slate-900">{title}</h2>
+            <p className="truncate text-xs text-slate-500">{description}</p>
+          </div>
+        </div>
+        <div className="flex shrink-0 items-center gap-2">
+          {summary && (
+            <span className="hidden rounded-full border border-slate-200 bg-slate-50 px-2.5 py-0.5 text-xs font-medium text-slate-600 sm:inline-flex">
+              {summary}
+            </span>
+          )}
+          {open ? (
+            <ChevronDown className="h-4 w-4 text-slate-500" />
+          ) : (
+            <ChevronRight className="h-4 w-4 text-slate-500" />
+          )}
+        </div>
+      </button>
+
+      {open && (
+        <div className="border-t border-slate-200 px-5 py-5 sm:px-6">
+          {children}
+        </div>
+      )}
+    </div>
+  );
+}
 
 export function SettingsView() {
   const {
@@ -42,12 +125,18 @@ export function SettingsView() {
     resolveConflictUseLocal,
     loadSampleData,
     clearAllData,
+    importData,
   } = useNotebook();
 
   const [form, setForm] = useState<Settings>(db.settings);
   const [manualFileInput, setManualFileInput] = useState('');
   const [savedNotice, setSavedNotice] = useState(false);
   const [confirmClear, setConfirmClear] = useState(false);
+  const [importFeedback, setImportFeedback] = useState<{
+    kind: 'success' | 'error';
+    message: string;
+  } | null>(null);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
     setForm(db.settings);
@@ -60,36 +149,93 @@ export function SettingsView() {
     setTimeout(() => setSavedNotice(false), 2500);
   };
 
+  const handleExportCsv = () => {
+    const csv = exportTransactionsToCsv(db.transactions);
+    const stamp = new Date().toISOString().slice(0, 10);
+    triggerDownload(`stock_notebook_${stamp}.csv`, csv, 'text/csv;charset=utf-8;');
+  };
+
+  const handleExportJson = () => {
+    const json = JSON.stringify(db, null, 2);
+    const stamp = new Date().toISOString().slice(0, 10);
+    triggerDownload(`stock_notebook_backup_${stamp}.json`, json, 'application/json');
+  };
+
+  const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+
+    try {
+      const text = await file.text();
+      if (file.name.toLowerCase().endsWith('.json')) {
+        const parsed = parseDatabaseJson(text);
+        importData(parsed, 'merge');
+        setImportFeedback({
+          kind: 'success',
+          message: `已成功匯入並合併 ${parsed.transactions.length} 筆 JSON 交易紀錄`,
+        });
+      } else {
+        const parsedTxs = parseTransactionsFromCsv(text, db.settings);
+        importData({ transactions: parsedTxs }, 'merge');
+        setImportFeedback({
+          kind: 'success',
+          message: `已成功匯入並合併 ${parsedTxs.length} 筆 CSV 交易紀錄`,
+        });
+      }
+    } catch (err) {
+      setImportFeedback({
+        kind: 'error',
+        message: err instanceof Error ? err.message : '匯入檔案失敗',
+      });
+    }
+  };
+
   const sampleFee = calculateFee(100, 1000, form);
   const sampleOddFee = calculateFee(100, 100, form);
   const sampleStockTax = calculateTax(100, 1000, 'STOCK', form);
   const sampleEtfTax = calculateTax(100, 1000, 'ETF', form);
 
-  return (
-    <div className="mx-auto max-w-4xl space-y-6">
-      {/* Fee & Tax Settings */}
-      <form
-        onSubmit={handleSave}
-        className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm"
-      >
-        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 pb-4">
-          <div>
-            <h2 className="text-base font-bold text-slate-900">手續費與稅率參數設定</h2>
-            <p className="text-xs text-slate-500">
-              設定交易預設費率、券商折數與最低手續費（僅影響後續新增或套用試算的交易）
-            </p>
-          </div>
-          <button
-            type="button"
-            onClick={() => setForm(DEFAULT_SETTINGS)}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
-          >
-            <RotateCcw className="h-3.5 w-3.5" />
-            還原台股預設值
-          </button>
-        </div>
+  const feeSummary =
+    form.feeDiscount === 1
+      ? '手續費無折扣'
+      : `手續費 ${Number((form.feeDiscount * 10).toFixed(2))} 折`;
 
-        <div className="mt-5 grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
+  const driveSummary = !googleAuthConfigured || !isAuthenticated
+    ? '本機模式'
+    : syncStatus === 'syncing'
+      ? '同步中'
+      : syncStatus === 'synced'
+        ? '已同步'
+        : syncStatus === 'conflict' || syncStatus === 'error'
+          ? '同步異常'
+          : '未選檔';
+
+  return (
+    <div className="mx-auto max-w-4xl space-y-4">
+      {/* Fee & Tax Settings */}
+      <CollapsibleSection
+        title="手續費與稅率設定"
+        description="設定交易預設費率、券商折數與最低手續費"
+        icon={<SlidersHorizontal className="h-5 w-5 text-slate-700" />}
+        summary={feeSummary}
+      >
+        <form onSubmit={handleSave}>
+          <div className="flex flex-wrap items-center justify-between gap-2 pb-4">
+            <p className="text-xs text-slate-500">
+              僅影響後續新增或套用試算的交易紀錄
+            </p>
+            <button
+              type="button"
+              onClick={() => setForm(DEFAULT_SETTINGS)}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
+            >
+              <RotateCcw className="h-3.5 w-3.5" />
+              還原台股預設值
+            </button>
+          </div>
+
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
           <div>
             <label className="mb-1 block text-xs font-semibold text-slate-700">
               預設手續費率 (如 0.001425)
@@ -211,30 +357,20 @@ export function SettingsView() {
             className="inline-flex items-center gap-1.5 rounded-lg bg-blue-600 px-4 py-2 text-sm font-semibold text-white shadow-sm hover:bg-blue-700"
           >
             <Save className="h-4 w-4" />
-            儲存參數設定
+            儲存設定
           </button>
         </div>
-      </form>
+        </form>
+      </CollapsibleSection>
 
       {/* Google Drive Cloud Sync */}
-      <div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
-        <div className="flex items-start justify-between gap-4">
-          <div className="flex items-start gap-3">
-            <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-blue-50 text-blue-600">
-              <Cloud className="h-5 w-5" />
-            </div>
-            <div>
-              <h2 className="text-base font-bold text-slate-900">
-                Google Drive 雲端同步（最小權限 drive.file）
-              </h2>
-              <p className="mt-0.5 text-xs text-slate-500">
-                僅存取您透過 Google 選檔視窗授權或由本 App 建立的單一檔案，不會存取您雲端硬碟的其他任何檔案。
-              </p>
-            </div>
-          </div>
-        </div>
-
-        <div className="mt-4 rounded-xl border border-slate-200 bg-slate-50 p-4 text-sm">
+      <CollapsibleSection
+        title="Google Drive 雲端同步（最小權限 drive.file）"
+        description="僅存取您透過選檔視窗授權或由本 App 建立的單一檔案"
+        icon={<Cloud className="h-5 w-5 text-blue-600" />}
+        summary={driveSummary}
+      >
+        <div className="rounded-xl border border-slate-200 bg-slate-50 p-4 text-sm">
           {!googleAuthConfigured ? (
             <div className="space-y-1.5 text-xs text-slate-600">
               <div className="font-semibold text-slate-800">
@@ -391,15 +527,81 @@ export function SettingsView() {
             </div>
           )}
         </div>
-      </div>
+      </CollapsibleSection>
+
+      {/* Import / Export */}
+      <CollapsibleSection
+        title="匯入與匯出備份 (CSV / JSON)"
+        description="從 CSV 或 JSON 匯入合併交易紀錄，或匯出完整備份"
+        icon={<Upload className="h-5 w-5 text-slate-700" />}
+        summary={`共 ${db.transactions.length} 筆紀錄`}
+      >
+        <div className="space-y-3">
+          <div className="flex flex-wrap items-center gap-2.5">
+            <input
+              ref={fileInputRef}
+              type="file"
+              accept=".csv,.json"
+              onChange={(e) => void handleFileChange(e)}
+              className="hidden"
+            />
+            <button
+              type="button"
+              onClick={() => fileInputRef.current?.click()}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50"
+            >
+              <Upload className="h-4 w-4" />
+              匯入 CSV / JSON
+            </button>
+            <button
+              type="button"
+              onClick={handleExportCsv}
+              disabled={db.transactions.length === 0}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+            >
+              <FileSpreadsheet className="h-4 w-4" />
+              匯出 CSV
+            </button>
+            <button
+              type="button"
+              onClick={handleExportJson}
+              disabled={db.transactions.length === 0}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+            >
+              <FileJson className="h-4 w-4" />
+              匯出 JSON
+            </button>
+          </div>
+
+          {importFeedback && (
+            <div
+              className={`flex items-center justify-between rounded-xl border px-4 py-2.5 text-xs ${
+                importFeedback.kind === 'success'
+                  ? 'border-emerald-200 bg-emerald-50 text-emerald-800'
+                  : 'border-rose-200 bg-rose-50 text-rose-800'
+              }`}
+            >
+              <span>{importFeedback.message}</span>
+              <button
+                type="button"
+                onClick={() => setImportFeedback(null)}
+                className="font-semibold underline"
+              >
+                關閉
+              </button>
+            </div>
+          )}
+        </div>
+      </CollapsibleSection>
 
       {/* Data Management */}
-      <div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
-        <h2 className="text-base font-bold text-slate-900">資料管理</h2>
-        <p className="mt-0.5 text-xs text-slate-500">
-          可載入範例投資紀錄進行體驗，或清空目前所有交易資料
-        </p>
-        <div className="mt-4 flex flex-wrap items-center gap-3">
+      <CollapsibleSection
+        title="資料管理"
+        description="載入範例投資紀錄進行體驗，或清空目前所有交易資料"
+        icon={<Database className="h-5 w-5 text-slate-700" />}
+        summary="範例 / 清空"
+      >
+        <div className="flex flex-wrap items-center gap-3">
           <button
             type="button"
             onClick={loadSampleData}
@@ -440,7 +642,7 @@ export function SettingsView() {
             </button>
           )}
         </div>
-      </div>
+      </CollapsibleSection>
     </div>
   );
 }

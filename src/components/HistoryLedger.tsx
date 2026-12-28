@@ -1,21 +1,12 @@
 'use client';
 
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import {
   Search,
-  Download,
-  Upload,
   Pencil,
   Trash2,
-  FileJson,
-  FileSpreadsheet,
 } from 'lucide-react';
 import { isAutoDividendId, validateSymbolTimeline } from '@/lib/calculator';
-import {
-  exportTransactionsToCsv,
-  parseDatabaseJson,
-  parseTransactionsFromCsv,
-} from '@/lib/csv';
 import { formatCurrency, formatSignedCurrency, getPnLColorClass } from '@/lib/format';
 import { useNotebook } from './Providers';
 import type { ComputedTransaction, Transaction, TransactionType } from '@/types/stock';
@@ -37,29 +28,16 @@ const TYPE_BADGE: Record<TransactionType, { label: string; className: string }> 
   },
 };
 
-function triggerDownload(filename: string, content: string, mimeType: string) {
-  const blob = new Blob([content], { type: mimeType });
-  const url = URL.createObjectURL(blob);
-  const anchor = document.createElement('a');
-  anchor.href = url;
-  anchor.download = filename;
-  document.body.appendChild(anchor);
-  anchor.click();
-  document.body.removeChild(anchor);
-  URL.revokeObjectURL(url);
-}
-
 export function HistoryLedger({ onEditTransaction }: HistoryLedgerProps) {
-  const { db, allTransactions, portfolio, deleteTransaction, importData } = useNotebook();
+  const { db, allTransactions, portfolio, deleteTransaction } = useNotebook();
   const [keyword, setKeyword] = useState('');
   const [typeFilter, setTypeFilter] = useState<string>('ALL');
   const [yearFilter, setYearFilter] = useState<string>('ALL');
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
-  const [importFeedback, setImportFeedback] = useState<{
+  const [actionFeedback, setActionFeedback] = useState<{
     kind: 'success' | 'error';
     message: string;
   } | null>(null);
-  const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   const availableYears = useMemo(() => {
     const years = new Set<string>();
@@ -89,48 +67,6 @@ export function HistoryLedger({ onEditTransaction }: HistoryLedgerProps) {
         return true;
       });
   }, [keyword, portfolio.computedTransactions, typeFilter, yearFilter]);
-
-  const handleExportCsv = () => {
-    const csv = exportTransactionsToCsv(db.transactions);
-    const stamp = new Date().toISOString().slice(0, 10);
-    triggerDownload(`stock_notebook_${stamp}.csv`, csv, 'text/csv;charset=utf-8;');
-  };
-
-  const handleExportJson = () => {
-    const json = JSON.stringify(db, null, 2);
-    const stamp = new Date().toISOString().slice(0, 10);
-    triggerDownload(`stock_notebook_backup_${stamp}.json`, json, 'application/json');
-  };
-
-  const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    e.target.value = '';
-    if (!file) return;
-
-    try {
-      const text = await file.text();
-      if (file.name.toLowerCase().endsWith('.json')) {
-        const parsed = parseDatabaseJson(text);
-        importData(parsed, 'merge');
-        setImportFeedback({
-          kind: 'success',
-          message: `已成功匯入並合併 ${parsed.transactions.length} 筆 JSON 交易紀錄`,
-        });
-      } else {
-        const parsedTxs = parseTransactionsFromCsv(text, db.settings);
-        importData({ transactions: parsedTxs }, 'merge');
-        setImportFeedback({
-          kind: 'success',
-          message: `已成功匯入並合併 ${parsedTxs.length} 筆 CSV 交易紀錄`,
-        });
-      }
-    } catch (err) {
-      setImportFeedback({
-        kind: 'error',
-        message: err instanceof Error ? err.message : '匯入檔案失敗',
-      });
-    }
-  };
 
   const renderAmountCell = (tx: ComputedTransaction) => {
     if (tx.type === 'CASH_DIVIDEND') {
@@ -183,65 +119,20 @@ export function HistoryLedger({ onEditTransaction }: HistoryLedgerProps) {
             ))}
           </select>
         </div>
-
-        <div className="flex flex-wrap items-center gap-2">
-          <input
-            ref={fileInputRef}
-            type="file"
-            accept=".csv,.json"
-            onChange={(e) => void handleFileChange(e)}
-            className="hidden"
-          />
-          <button
-            type="button"
-            onClick={() => fileInputRef.current?.click()}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
-          >
-            <Upload className="h-3.5 w-3.5" />
-            匯入 CSV / JSON
-          </button>
-          <button
-            type="button"
-            onClick={handleExportCsv}
-            disabled={db.transactions.length === 0}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50"
-          >
-            <FileSpreadsheet className="h-3.5 w-3.5" />
-            匯出 CSV
-          </button>
-          <button
-            type="button"
-            onClick={handleExportJson}
-            disabled={db.transactions.length === 0}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50"
-          >
-            <FileJson className="h-3.5 w-3.5" />
-            匯出 JSON
-          </button>
-          <button
-            type="button"
-            onClick={handleExportJson}
-            disabled={db.transactions.length === 0}
-            className="hidden"
-            aria-hidden="true"
-          >
-            <Download className="h-3.5 w-3.5" />
-          </button>
-        </div>
       </div>
 
-      {importFeedback && (
+      {actionFeedback && (
         <div
           className={`flex items-center justify-between rounded-xl border px-4 py-2.5 text-sm ${
-            importFeedback.kind === 'success'
+            actionFeedback.kind === 'success'
               ? 'border-emerald-200 bg-emerald-50 text-emerald-800'
               : 'border-rose-200 bg-rose-50 text-rose-800'
           }`}
         >
-          <span>{importFeedback.message}</span>
+          <span>{actionFeedback.message}</span>
           <button
             type="button"
-            onClick={() => setImportFeedback(null)}
+            onClick={() => setActionFeedback(null)}
             className="text-xs font-semibold underline"
           >
             關閉
@@ -339,7 +230,7 @@ export function HistoryLedger({ onEditTransaction }: HistoryLedgerProps) {
                                   tx.symbol,
                                 );
                                 if (!check.valid) {
-                                  setImportFeedback({
+                                  setActionFeedback({
                                     kind: 'error',
                                     message:
                                       check.errorMessage ??

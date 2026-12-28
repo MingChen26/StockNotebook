@@ -79,7 +79,7 @@ export default function HomePage() {
         onOpenAddModal={openAddModal}
       />
 
-      <main className="mx-auto max-w-7xl px-4 py-6 sm:px-6">
+      <main className="mx-auto max-w-7xl px-4 pt-6 pb-24 sm:px-6 md:pb-6">
         {activeTab === 'dashboard' && (
           <Dashboard
             onOpenAddModal={openAddModal}

@@ -41,7 +41,6 @@ export function Dashboard({ onOpenAddModal, onSelectSymbol }: DashboardProps) {
     effectiveMarketPrices,
     pricesLoading,
     refreshPrices,
-    updateMarketPrice,
     loadSampleData,
   } = useNotebook();
   const [showClosed, setShowClosed] = useState(false);
@@ -115,7 +114,7 @@ export function Dashboard({ onOpenAddModal, onSelectSymbol }: DashboardProps) {
   return (
     <div className="space-y-6">
       {/* Year / All Switcher */}
-      <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-200 bg-white px-4 py-3 shadow-sm">
+      <div className="sticky top-[61px] z-20 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-200 bg-white/95 px-4 py-3 shadow-sm backdrop-blur">
         <div className="flex items-center gap-2 text-xs font-semibold text-slate-600">
           <Calendar className="h-4 w-4 text-slate-400" />
           <span>統計期間：</span>
@@ -435,7 +434,7 @@ export function Dashboard({ onOpenAddModal, onSelectSymbol }: DashboardProps) {
               <div>
                 <h2 className="text-base font-bold text-slate-900">持股分佈明細</h2>
                 <p className="text-xs text-slate-500">
-                  現價欄位可直接編輯試算未實現損益；點擊列可檢視單一標的完整交易明細
+                  現價由系統自動取得最新市價；點擊列可檢視單一標的完整交易明細
                 </p>
               </div>
               <div className="flex flex-wrap items-center gap-2">
@@ -492,7 +491,7 @@ export function Dashboard({ onOpenAddModal, onSelectSymbol }: DashboardProps) {
                     <th className="px-4 py-3">標的</th>
                     <th className="px-4 py-3 text-right">持有股數</th>
                     <th className="px-4 py-3 text-right">平均成本</th>
-                    <th className="px-4 py-3 text-right">現價 (可編輯)</th>
+                    <th className="px-4 py-3 text-right">現價</th>
                     <th className="px-4 py-3 text-right">剩餘市值</th>
                     <th className="px-4 py-3 text-right">未實現損益</th>
                     <th className="px-4 py-3 text-right">已實現損益</th>
@@ -527,22 +526,10 @@ export function Dashboard({ onOpenAddModal, onSelectSymbol }: DashboardProps) {
                       <td className="tabular-nums px-4 py-3.5 text-right text-slate-700">
                         {h.shares > 0 ? formatCurrency(h.avgCost, 2) : '-'}
                       </td>
-                      <td
-                        className="px-4 py-3.5 text-right"
-                        onClick={(e) => e.stopPropagation()}
-                      >
-                        <input
-                          type="number"
-                          step="0.01"
-                          min="0"
-                          value={effectiveMarketPrices[h.symbol] ?? (h.currentPrice || '')}
-                          placeholder={h.lastTradePrice ? String(h.lastTradePrice) : '0'}
-                          onChange={(e) => {
-                            const val = parseFloat(e.target.value);
-                            updateMarketPrice(h.symbol, Number.isFinite(val) ? val : 0);
-                          }}
-                          className="tabular-nums w-24 rounded-md border border-slate-300 bg-white px-2 py-1 text-right text-sm font-medium text-slate-900 focus:border-blue-500 focus:outline-none focus:ring-1 focus:ring-blue-500"
-                        />
+                      <td className="tabular-nums px-4 py-3.5 text-right font-medium text-slate-900">
+                        {(effectiveMarketPrices[h.symbol] ?? h.currentPrice) > 0
+                          ? formatCurrency(effectiveMarketPrices[h.symbol] ?? h.currentPrice, 2)
+                          : '-'}
                       </td>
                       <td
                         className="tabular-nums px-4 py-3.5 text-right font-semibold text-slate-900"

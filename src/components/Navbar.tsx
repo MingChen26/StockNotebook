@@ -59,7 +59,7 @@ export function Navbar({ activeTab, onTabChange, onOpenAddModal }: NavbarProps) 
           type="button"
           onClick={() => onTabChange('settings')}
           className="inline-flex items-center gap-1.5 rounded-full border border-amber-200 bg-amber-50 px-2.5 py-1 text-xs font-medium text-amber-800 hover:bg-amber-100"
-          title="點擊前往參數設定選擇或建立 Google Drive 同步檔案"
+          title="點擊前往設定選擇或建立 Google Drive 同步檔案"
         >
           <CloudOff className="h-3.5 w-3.5 text-amber-600" />
           尚未選擇雲端檔案
@@ -104,13 +104,14 @@ export function Navbar({ activeTab, onTabChange, onOpenAddModal }: NavbarProps) 
   };
 
   const navItems: Array<{ id: ActiveTab; label: string; icon: React.ReactNode }> = [
-    { id: 'dashboard', label: '總覽儀表板', icon: <LayoutDashboard className="h-4 w-4" /> },
+    { id: 'dashboard', label: '總覽', icon: <LayoutDashboard className="h-4 w-4" /> },
     { id: 'history', label: '交易明細', icon: <ListOrdered className="h-4 w-4" /> },
-    { id: 'settings', label: '參數設定', icon: <SettingsIcon className="h-4 w-4" /> },
+    { id: 'settings', label: '設定', icon: <SettingsIcon className="h-4 w-4" /> },
   ];
 
   return (
-    <header className="sticky top-0 z-30 border-b border-slate-200 bg-white/95 backdrop-blur">
+    <>
+      <header className="sticky top-0 z-30 border-b border-slate-200 bg-white/95 backdrop-blur">
       <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-3 px-4 py-3 sm:px-6">
         <div className="flex items-center gap-6">
           <div className="flex items-center gap-2.5">
@@ -184,9 +185,13 @@ export function Navbar({ activeTab, onTabChange, onOpenAddModal }: NavbarProps) 
           </button>
         </div>
       </div>
+      </header>
 
-      {/* Mobile navigation */}
-      <div className="flex border-t border-slate-100 px-4 py-1.5 md:hidden">
+      {/* Mobile bottom tab bar */}
+      <nav
+        aria-label="手機版導覽列"
+        className="fixed inset-x-0 bottom-0 z-30 flex border-t border-slate-200 bg-white/95 pb-[env(safe-area-inset-bottom)] backdrop-blur md:hidden"
+      >
         {navItems.map((item) => {
           const active = activeTab === item.id;
           return (
@@ -194,16 +199,16 @@ export function Navbar({ activeTab, onTabChange, onOpenAddModal }: NavbarProps) 
               key={item.id}
               type="button"
               onClick={() => onTabChange(item.id)}
-              className={`flex flex-1 items-center justify-center gap-1.5 rounded-md py-1.5 text-xs font-medium ${
-                active ? 'bg-slate-900 text-white' : 'text-slate-600'
+              className={`flex flex-1 flex-col items-center justify-center gap-1 py-2.5 text-[11px] font-semibold transition-colors ${
+                active ? 'text-blue-600' : 'text-slate-500 hover:text-slate-900'
               }`}
             >
               {item.icon}
-              {item.label}
+              <span>{item.label}</span>
             </button>
           );
         })}
-      </div>
-    </header>
+      </nav>
+    </>
   );
 }
