@@ -51,6 +51,7 @@ export function StockDetailModal({
         cashDividends: 0,
         holdingCostBasis: 0,
         cashDividendYield: 0,
+        realizedROI: 0,
         totalRealizedReturn: 0,
       }
     );
@@ -154,10 +155,7 @@ export function StockDetailModal({
                 >
                   {formatSignedCurrency(yearRealizedHolding.totalRealizedReturn)}
                   {yearRealizedHolding.sellCost > 0
-                    ? ` (${formatPercent(
-                        (yearRealizedHolding.totalRealizedReturn / yearRealizedHolding.sellCost) *
-                          100,
-                      )})`
+                    ? ` (${formatPercent(yearRealizedHolding.realizedROI)})`
                     : yearRealizedHolding.cashDividends > 0 &&
                         yearRealizedHolding.holdingCostBasis > 0
                       ? ` (${formatPercent(yearRealizedHolding.cashDividendYield)})`

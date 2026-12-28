@@ -1,7 +1,7 @@
 'use client';
 
 import React from 'react';
-import { signIn, signOut } from 'next-auth/react';
+import { signIn } from 'next-auth/react';
 import {
   BookOpen,
   Cloud,
@@ -16,7 +16,6 @@ import {
   LogOut,
 } from 'lucide-react';
 import { useNotebook } from './Providers';
-import { saveSelectedDriveFileId } from '@/lib/storage';
 
 export type ActiveTab = 'dashboard' | 'history' | 'settings';
 
@@ -34,6 +33,7 @@ export function Navbar({ activeTab, onTabChange, onOpenAddModal }: NavbarProps) 
     isAuthenticated,
     userEmail,
     syncNow,
+    signOutAndClear,
   } = useNotebook();
 
   const renderSyncBadge = () => {
@@ -153,10 +153,7 @@ export function Navbar({ activeTab, onTabChange, onOpenAddModal }: NavbarProps) 
             isAuthenticated ? (
               <button
                 type="button"
-                onClick={() => {
-                  saveSelectedDriveFileId('');
-                  void signOut();
-                }}
+                onClick={() => void signOutAndClear()}
                 className="hidden items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 sm:inline-flex"
                 title={userEmail ?? '登出 Google 帳號'}
               >

@@ -151,6 +151,20 @@ export function saveLivePricesCache(prices: Record<string, number>): void {
   }
 }
 
+export function clearLocalUserData(): void {
+  if (typeof window === 'undefined') {
+    return;
+  }
+  try {
+    window.localStorage.removeItem(LOCAL_STORAGE_KEY);
+    window.localStorage.removeItem(DRIVE_FILE_ID_STORAGE_KEY);
+    window.localStorage.removeItem(DIVIDEND_CACHE_STORAGE_KEY);
+    window.localStorage.removeItem(LIVE_PRICES_CACHE_KEY);
+  } catch {
+    // Ignore storage errors
+  }
+}
+
 export function createSampleDB(): StockNotebookDB {
   return {
     version: 1,

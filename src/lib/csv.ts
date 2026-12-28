@@ -5,7 +5,7 @@ import type {
   Transaction,
   TransactionType,
 } from '@/types/stock';
-import { calculateFee, calculateTax } from './calculator';
+import { calculateFee, calculateTax, isAutoDividendId } from './calculator';
 import { DEFAULT_SETTINGS } from './storage';
 import { inferAssetType } from './twStockApi';
 
@@ -143,6 +143,20 @@ function toSafeNumber(val: string | number | undefined): number {
   return Number.isFinite(num) ? num : 0;
 }
 
+export function isValidIsoDate(dateStr: string): boolean {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(dateStr);
+  if (!match) return false;
+  const year = Number(match[1]);
+  const month = Number(match[2]);
+  const day = Number(match[3]);
+  const dt = new Date(Date.UTC(year, month - 1, day));
+  return (
+    dt.getUTCFullYear() === year &&
+    dt.getUTCMonth() === month - 1 &&
+    dt.getUTCDate() === day
+  );
+}
+
 export function normalizeIsoDate(raw: string): string {
   const trimmed = raw.trim();
   const match = /^(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})$/.exec(trimmed);
@@ -157,18 +171,21 @@ export function normalizeTransaction(raw: Partial<Transaction>): Transaction {
   const type: TransactionType =
     raw.type && VALID_TX_TYPES.has(raw.type) ? raw.type : 'BUY';
 
+  const rawId = raw.id && String(raw.id).trim() ? String(raw.id).trim() : '';
+  const id = !rawId || isAutoDividendId(rawId) ? generateId() : rawId;
+
   return {
-    id: raw.id && String(raw.id).trim() ? String(raw.id).trim() : generateId(),
+    id,
     date: normalizeIsoDate(String(raw.date || '')),
     symbol: String(raw.symbol || '').trim().toUpperCase(),
     name: String(raw.name || '').trim(),
     assetType,
     type,
-    price: toSafeNumber(raw.price),
-    shares: toSafeNumber(raw.shares),
-    fee: toSafeNumber(raw.fee),
-    tax: toSafeNumber(raw.tax),
-    cashDividend: toSafeNumber(raw.cashDividend),
+    price: Math.max(0, toSafeNumber(raw.price)),
+    shares: Math.max(0, toSafeNumber(raw.shares)),
+    fee: Math.max(0, toSafeNumber(raw.fee)),
+    tax: Math.max(0, toSafeNumber(raw.tax)),
+    cashDividend: Math.max(0, toSafeNumber(raw.cashDividend)),
     note: String(raw.note || '').trim(),
   };
 }
@@ -206,7 +223,7 @@ export function parseTransactionsFromCsv(
     const date = normalizeIsoDate(get('date'));
     const symbol = stripExcelFormulaWrapper(get('symbol')).toUpperCase();
     const rawType = get('type').trim() as TransactionType;
-    if (!date || !symbol || !VALID_TX_TYPES.has(rawType)) {
+    if (!date || !isValidIsoDate(date) || !symbol || !VALID_TX_TYPES.has(rawType)) {
       throw new Error(`第 ${r + 1} 列資料格式無效`);
     }
 
@@ -218,18 +235,32 @@ export function parseTransactionsFromCsv(
 
     const price = toSafeNumber(get('price'));
     const shares = toSafeNumber(get('shares'));
+    const rawFeeStr = get('fee').trim();
+    const rawTaxStr = get('tax').trim();
+    const cashDividend = toSafeNumber(get('cashDividend'));
 
-    const rawFee = get('fee').trim();
+    if (
+      price < 0 ||
+      shares < 0 ||
+      cashDividend < 0 ||
+      (rawFeeStr !== '' && toSafeNumber(rawFeeStr) < 0) ||
+      (rawTaxStr !== '' && toSafeNumber(rawTaxStr) < 0)
+    ) {
+      throw new Error(`第 ${r + 1} 列數值不得為負數`);
+    }
+    if ((rawType === 'BUY' || rawType === 'SELL') && (price <= 0 || shares <= 0)) {
+      throw new Error(`第 ${r + 1} 列買賣交易的單價與股數必須大於 0`);
+    }
+
     const fee =
-      rawFee === '' && settings && (rawType === 'BUY' || rawType === 'SELL')
+      rawFeeStr === '' && settings && (rawType === 'BUY' || rawType === 'SELL')
         ? calculateFee(price, shares, settings)
-        : toSafeNumber(rawFee);
+        : toSafeNumber(rawFeeStr);
 
-    const rawTax = get('tax').trim();
     const tax =
-      rawTax === '' && settings && rawType === 'SELL'
+      rawTaxStr === '' && settings && rawType === 'SELL'
         ? calculateTax(price, shares, resolvedAssetType, settings)
-        : toSafeNumber(rawTax);
+        : toSafeNumber(rawTaxStr);
 
     transactions.push(
       normalizeTransaction({
@@ -243,7 +274,7 @@ export function parseTransactionsFromCsv(
         shares,
         fee,
         tax,
-        cashDividend: toSafeNumber(get('cashDividend')),
+        cashDividend,
         note: get('note'),
       }),
     );
@@ -264,15 +295,25 @@ export function parseDatabaseJson(jsonText: string): Partial<StockNotebookDB> & 
   }
 
   if (Array.isArray(parsed)) {
-    const transactions = parsed.map((item) => normalizeTransaction(item as Partial<Transaction>));
+    const transactions = parsed.map((item, idx) => {
+      const tx = normalizeTransaction(item as Partial<Transaction>);
+      if (!tx.symbol || !isValidIsoDate(tx.date)) {
+        throw new Error(`JSON 第 ${idx + 1} 筆資料缺少有效日期或股票代號`);
+      }
+      return tx;
+    });
     return { transactions };
   }
 
   if (parsed && typeof parsed === 'object' && Array.isArray((parsed as StockNotebookDB).transactions)) {
     const db = parsed as Partial<StockNotebookDB>;
-    const transactions = (db.transactions ?? []).map((item) =>
-      normalizeTransaction(item as Partial<Transaction>),
-    );
+    const transactions = (db.transactions ?? []).map((item, idx) => {
+      const tx = normalizeTransaction(item as Partial<Transaction>);
+      if (!tx.symbol || !isValidIsoDate(tx.date)) {
+        throw new Error(`JSON 第 ${idx + 1} 筆資料缺少有效日期或股票代號`);
+      }
+      return tx;
+    });
     return {
       version: db.version ?? 1,
       updatedAt: db.updatedAt ?? new Date().toISOString(),

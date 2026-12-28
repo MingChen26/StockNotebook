@@ -14,6 +14,23 @@ export class DriveFileAccessError extends Error {
   }
 }
 
+export function isValidStockNotebookDbShape(data: unknown): data is StockNotebookDB {
+  return Boolean(
+    data &&
+      typeof data === 'object' &&
+      !Array.isArray(data) &&
+      Array.isArray((data as Partial<StockNotebookDB>).transactions),
+  );
+}
+
+export function sanitizeDriveFileName(raw: string): string {
+  const cleaned = raw
+    .replace(/[\r\n\t/\\<>:"|?*\x00-\x1f]/g, '')
+    .trim()
+    .slice(0, 100);
+  return cleaned || DEFAULT_DB_FILENAME;
+}
+
 /**
  * Extract a Google Drive File ID from a sharing URL or raw ID string.
  */
@@ -62,14 +79,14 @@ async function fetchFileMetadata(
   });
 
   if (!response.ok) {
-    const detail = await response.text();
+    await response.text().catch(() => '');
     if (response.status === 404 || response.status === 403) {
       throw new DriveFileAccessError(
         '無法存取該 Google Drive 檔案（在 drive.file 最小權限模式下，請使用「從 Google Drive 選擇檔案」重新授權該檔案，或由本 App 建立新檔案）',
         response.status,
       );
     }
-    throw new Error(`Google Drive file lookup failed (${response.status}): ${detail}`);
+    throw new Error(`Google Drive file lookup failed (${response.status})`);
   }
 
   return (await response.json()) as { id: string; name: string };
@@ -94,8 +111,8 @@ export async function readDbFromDrive(
   });
 
   if (!response.ok) {
-    const detail = await response.text();
-    throw new Error(`Google Drive read failed (${response.status}): ${detail}`);
+    await response.text().catch(() => '');
+    throw new Error(`Google Drive read failed (${response.status})`);
   }
 
   const text = await response.text();
@@ -107,10 +124,20 @@ export async function readDbFromDrive(
   try {
     parsed = JSON.parse(text);
   } catch {
-    throw new Error('指定的 Google Drive 檔案內容不是有效的 JSON 格式');
+    throw new DriveFileAccessError(
+      '指定的 Google Drive 檔案內容不是有效的 JSON 格式',
+      422,
+    );
   }
 
-  return { fileId: meta.id, fileName: meta.name, data: parsed as StockNotebookDB };
+  if (!isValidStockNotebookDbShape(parsed)) {
+    throw new DriveFileAccessError(
+      '所選檔案不是有效的股票筆記本資料檔，已取消同步以保護原檔案內容',
+      422,
+    );
+  }
+
+  return { fileId: meta.id, fileName: meta.name, data: parsed };
 }
 
 /**
@@ -137,14 +164,14 @@ export async function writeDbToDrive(
   });
 
   if (!response.ok) {
-    const detail = await response.text();
+    await response.text().catch(() => '');
     if (response.status === 404 || response.status === 403) {
       throw new DriveFileAccessError(
         '無權寫入該 Google Drive 檔案，請透過選檔視窗重新授權或建立新檔案',
         response.status,
       );
     }
-    throw new Error(`Google Drive write failed (${response.status}): ${detail}`);
+    throw new Error(`Google Drive write failed (${response.status})`);
   }
 
   const saved = (await response.json()) as { id: string; name?: string };
@@ -163,8 +190,13 @@ export async function createDbFileInDrive(
   db: StockNotebookDB,
   fileName = DEFAULT_DB_FILENAME,
 ): Promise<{ fileId: string; fileName: string; updatedAt: string }> {
-  const boundary = `stock_notebook_boundary_${Date.now()}`;
-  const metadata = { name: fileName, mimeType: 'application/json' };
+  const safeFileName = sanitizeDriveFileName(fileName);
+  const randomPart =
+    typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+      ? crypto.randomUUID()
+      : `${Date.now()}_${Math.random().toString(36).slice(2)}`;
+  const boundary = `stock_notebook_boundary_${randomPart}`;
+  const metadata = { name: safeFileName, mimeType: 'application/json' };
   const jsonBody = JSON.stringify(db, null, 2);
   const body = [
     `--${boundary}`,
@@ -188,14 +220,14 @@ export async function createDbFileInDrive(
   });
 
   if (!response.ok) {
-    const detail = await response.text();
-    throw new Error(`Google Drive create failed (${response.status}): ${detail}`);
+    await response.text().catch(() => '');
+    throw new Error(`Google Drive create failed (${response.status})`);
   }
 
   const saved = (await response.json()) as { id: string; name?: string };
   return {
     fileId: saved.id,
-    fileName: saved.name ?? fileName,
+    fileName: saved.name ?? safeFileName,
     updatedAt: db.updatedAt,
   };
 }

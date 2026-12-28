@@ -92,6 +92,7 @@ export interface YearRealizedHolding {
   cashDividends: number;
   holdingCostBasis: number;
   cashDividendYield: number;
+  realizedROI: number;
   totalRealizedReturn: number;
 }
 

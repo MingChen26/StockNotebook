@@ -1003,6 +1003,9 @@ export function calculateRealizedByYear(
     const cashDividendYield =
       holdingCostBasis > 0 ? (acc.cashDividends / holdingCostBasis) * 100 : 0;
     const totalRealizedReturn = acc.realizedPnL + acc.cashDividends;
+    const yearCapitalBase = holdingCostBasis + acc.sellCost;
+    const realizedROI =
+      yearCapitalBase > 0 ? (totalRealizedReturn / yearCapitalBase) * 100 : 0;
 
     holdings.push({
       symbol: acc.symbol,
@@ -1016,6 +1019,7 @@ export function calculateRealizedByYear(
       cashDividends: acc.cashDividends,
       holdingCostBasis,
       cashDividendYield,
+      realizedROI,
       totalRealizedReturn,
     });
 
@@ -1031,9 +1035,11 @@ export function calculateRealizedByYear(
     summary.totalHoldingCostBasis > 0
       ? (summary.totalCashDividends / summary.totalHoldingCostBasis) * 100
       : 0;
+  const totalYearCapitalBase =
+    summary.totalHoldingCostBasis + summary.totalSellCost;
   summary.realizedROI =
-    summary.totalSellCost > 0
-      ? (summary.totalRealizedReturn / summary.totalSellCost) * 100
+    totalYearCapitalBase > 0
+      ? (summary.totalRealizedReturn / totalYearCapitalBase) * 100
       : 0;
 
   holdings.sort(

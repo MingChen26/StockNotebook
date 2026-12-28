@@ -1,8 +1,12 @@
 import { getToken } from 'next-auth/jwt';
 import { NextRequest, NextResponse } from 'next/server';
-import { getAuthSecret, getGoogleAppId } from '@/lib/auth';
+import { getAuthSecret, getGoogleAppId, isSameOriginRequest } from '@/lib/auth';
 
 export async function GET(request: NextRequest) {
+  if (!isSameOriginRequest(request)) {
+    return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
+  }
+
   const token = await getToken({ req: request, secret: getAuthSecret() });
   if (!token?.accessToken || token.error) {
     return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });

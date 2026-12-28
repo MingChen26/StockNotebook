@@ -17,9 +17,14 @@ import { inferAssetType, isValidStockSymbol } from './twStockApi';
 import {
   DriveFileAccessError,
   extractDriveFileId,
+  isValidStockNotebookDbShape,
   resolveTargetDriveFileId,
 } from './googleDrive';
-import { exportTransactionsToCsv, parseTransactionsFromCsv } from './csv';
+import {
+  exportTransactionsToCsv,
+  parseDatabaseJson,
+  parseTransactionsFromCsv,
+} from './csv';
 import { DEFAULT_SETTINGS } from './storage';
 import type { Transaction } from '@/types/stock';
 
@@ -1014,5 +1019,113 @@ describe('calculateRealizedByYear', () => {
     expect(result.holdings[0].symbol).toBe('0056');
     expect(result.holdings[0].holdingCostBasis).toBe(30000);
     expect(result.holdings[0].cashDividendYield).toBeCloseTo(5, 6);
+  });
+
+  it('uses holdingCostBasis + sellCost as realizedROI denominator in mixed sell-and-hold years', () => {
+    const txs: Transaction[] = [
+      {
+        id: 'b1',
+        date: '2025-01-10',
+        symbol: '2330',
+        name: '台積電',
+        assetType: 'STOCK',
+        type: 'BUY',
+        price: 1000,
+        shares: 1000,
+        fee: 0,
+        tax: 0,
+        cashDividend: 0,
+        note: '',
+      },
+      {
+        id: 's1',
+        date: '2026-03-10',
+        symbol: '2330',
+        name: '台積電',
+        assetType: 'STOCK',
+        type: 'SELL',
+        price: 1100,
+        shares: 10,
+        fee: 0,
+        tax: 0,
+        cashDividend: 0,
+        note: '',
+      },
+      {
+        id: 'd1',
+        date: '2026-06-15',
+        symbol: '2330',
+        name: '台積電',
+        assetType: 'STOCK',
+        type: 'CASH_DIVIDEND',
+        price: 0,
+        shares: 0,
+        fee: 10,
+        tax: 0,
+        cashDividend: 50010,
+        note: '',
+      },
+    ];
+
+    const result = calculateRealizedByYear(txs, '2026');
+    // Sell cost: 10,000, Sell revenue: 11,000 -> realizedPnL = 1,000 (10% spread rate)
+    // Remaining cost basis: 990,000; cashDividends = 50,000 -> totalRealizedReturn = 51,000
+    // realizedROI = 51,000 / (990,000 + 10,000) * 100 = 5.1%
+    expect(result.summary.totalSellCost).toBe(10000);
+    expect(result.summary.totalHoldingCostBasis).toBe(990000);
+    expect(result.summary.totalRealizedReturn).toBe(51000);
+    expect(result.summary.realizedROI).toBeCloseTo(5.1, 6);
+
+    expect(result.holdings[0].realizedPnLRate).toBeCloseTo(10, 6);
+    expect(result.holdings[0].realizedROI).toBeCloseTo(5.1, 6);
+  });
+});
+
+describe('security and import validation', () => {
+  it('validates Google Drive JSON shape to avoid overwriting unrelated files', () => {
+    expect(isValidStockNotebookDbShape({ hello: 'world' })).toBe(false);
+    expect(isValidStockNotebookDbShape([1, 2, 3])).toBe(false);
+    expect(isValidStockNotebookDbShape(null)).toBe(false);
+    expect(
+      isValidStockNotebookDbShape({ version: 1, updatedAt: '2026-01-01', transactions: [] }),
+    ).toBe(true);
+  });
+
+  it('rejects invalid dates and negative values on CSV/JSON import and replaces auto-div IDs', () => {
+    const badDateCsv = [
+      'id,date,symbol,name,assetType,type,price,shares,fee,tax,cashDividend,note',
+      '1,2026-02-30,2330,台積電,STOCK,BUY,1000,100,0,0,0,',
+    ].join('\n');
+    expect(() => parseTransactionsFromCsv(badDateCsv)).toThrow();
+
+    const negativeCsv = [
+      'id,date,symbol,name,assetType,type,price,shares,fee,tax,cashDividend,note',
+      '1,2026-02-10,2330,台積電,STOCK,BUY,1000,-100,0,0,0,',
+    ].join('\n');
+    expect(() => parseTransactionsFromCsv(negativeCsv)).toThrow();
+
+    const autoDivJson = JSON.stringify([
+      {
+        id: 'auto-div-ev-1',
+        date: '2026-06-15',
+        symbol: '2330',
+        name: '台積電',
+        assetType: 'STOCK',
+        type: 'CASH_DIVIDEND',
+        price: 0,
+        shares: 0,
+        fee: 10,
+        tax: 0,
+        cashDividend: 1000,
+        note: '',
+      },
+    ]);
+    const parsed = parseDatabaseJson(autoDivJson);
+    expect(parsed.transactions[0].id.startsWith('auto-div-')).toBe(false);
+
+    const badDateJson = JSON.stringify([
+      { date: '2026-99-99', symbol: '2330', type: 'BUY', price: 100, shares: 10 },
+    ]);
+    expect(() => parseDatabaseJson(badDateJson)).toThrow();
   });
 });

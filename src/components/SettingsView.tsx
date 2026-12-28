@@ -20,6 +20,7 @@ import {
   FileSpreadsheet,
   FileJson,
   Database,
+  LogOut,
 } from 'lucide-react';
 import { calculateFee, calculateTax } from '@/lib/calculator';
 import {
@@ -123,6 +124,7 @@ export function SettingsView() {
     syncNow,
     resolveConflictUseRemote,
     resolveConflictUseLocal,
+    signOutAndClear,
     loadSampleData,
     clearAllData,
     importData,
@@ -460,6 +462,14 @@ export function SettingsView() {
                 >
                   <FilePlus2 className="h-3.5 w-3.5" />
                   建立新的同步檔案
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void signOutAndClear()}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-rose-200 bg-rose-50 px-3.5 py-2 text-xs font-semibold text-rose-700 hover:bg-rose-100"
+                >
+                  <LogOut className="h-3.5 w-3.5" />
+                  登出 Google 帳號
                 </button>
               </div>
 

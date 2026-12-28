@@ -9,12 +9,14 @@ import React, {
   useRef,
   useState,
 } from 'react';
-import { SessionProvider, useSession } from 'next-auth/react';
+import { SessionProvider, signOut, useSession } from 'next-auth/react';
 import {
   calculatePortfolio,
   generateAutoDividendTransactions,
+  validateSymbolTimeline,
 } from '@/lib/calculator';
 import {
+  clearLocalUserData,
   createEmptyDB,
   createSampleDB,
   DEFAULT_SETTINGS,
@@ -79,6 +81,7 @@ interface NotebookContextValue {
   syncNow: (force?: boolean) => Promise<void>;
   resolveConflictUseRemote: () => void;
   resolveConflictUseLocal: () => Promise<void>;
+  signOutAndClear: () => Promise<void>;
 }
 
 const NotebookContext = createContext<NotebookContextValue | null>(null);
@@ -299,6 +302,10 @@ function NotebookProviderInner({ children }: { children: React.ReactNode }) {
 
   const pickDriveFile = useCallback(async () => {
     if (!isAuthenticated) return;
+    if (syncTimerRef.current) {
+      clearTimeout(syncTimerRef.current);
+      syncTimerRef.current = null;
+    }
     setSyncError(null);
     try {
       const picked = await openGoogleDrivePicker();
@@ -317,6 +324,10 @@ function NotebookProviderInner({ children }: { children: React.ReactNode }) {
 
   const createNewDriveFile = useCallback(async () => {
     if (!isAuthenticated) return;
+    if (syncTimerRef.current) {
+      clearTimeout(syncTimerRef.current);
+      syncTimerRef.current = null;
+    }
     setSyncStatus('syncing');
     setSyncError(null);
     try {
@@ -349,6 +360,10 @@ function NotebookProviderInner({ children }: { children: React.ReactNode }) {
 
   const selectDriveFileById = useCallback(
     async (input: string) => {
+      if (syncTimerRef.current) {
+        clearTimeout(syncTimerRef.current);
+        syncTimerRef.current = null;
+      }
       const trimmed = input.trim();
       const pathMatch = trimmed.match(/\/file\/d\/([a-zA-Z0-9_-]+)/);
       const queryMatch = trimmed.match(/[?&]id=([a-zA-Z0-9_-]+)/);
@@ -466,36 +481,54 @@ function NotebookProviderInner({ children }: { children: React.ReactNode }) {
       incoming: Partial<StockNotebookDB> & { transactions: Transaction[] },
       mode: 'replace' | 'merge',
     ) => {
+      let candidateTransactions: Transaction[];
+      if (mode === 'replace') {
+        candidateTransactions = incoming.transactions;
+      } else {
+        const map = new Map<string, Transaction>();
+        for (const item of db.transactions) {
+          map.set(item.id, item);
+        }
+        for (const item of incoming.transactions) {
+          map.set(item.id, item);
+        }
+        candidateTransactions = Array.from(map.values());
+      }
+
+      const candidateAll = [
+        ...candidateTransactions,
+        ...generateAutoDividendTransactions(candidateTransactions, dividendsBySymbol),
+      ];
+      const affectedSymbols = new Set(
+        incoming.transactions.map((tx) => tx.symbol.trim().toUpperCase()).filter(Boolean),
+      );
+      for (const sym of affectedSymbols) {
+        const check = validateSymbolTimeline(candidateAll, sym);
+        if (!check.valid) {
+          throw new Error(
+            check.errorMessage || `匯入資料違反 ${sym} 持股時間軸（賣出股數超出持有股數）`,
+          );
+        }
+      }
+
       for (const tx of incoming.transactions) {
         const sym = tx.symbol.trim().toUpperCase();
         if (sym) {
           fetchedSymbolsRef.current.delete(sym);
         }
       }
-      commitDb((prev) => {
-        if (mode === 'replace') {
-          return {
-            ...prev,
-            transactions: incoming.transactions,
-            settings: incoming.settings ?? prev.settings,
-            marketPrices: incoming.marketPrices ?? prev.marketPrices,
-          };
-        }
-        const map = new Map<string, Transaction>();
-        for (const item of prev.transactions) {
-          map.set(item.id, item);
-        }
-        for (const item of incoming.transactions) {
-          map.set(item.id, item);
-        }
-        return {
-          ...prev,
-          transactions: Array.from(map.values()),
-          marketPrices: { ...prev.marketPrices, ...(incoming.marketPrices ?? {}) },
-        };
-      });
+      commitDb((prev) => ({
+        ...prev,
+        transactions: candidateTransactions,
+        settings:
+          mode === 'replace' ? (incoming.settings ?? prev.settings) : prev.settings,
+        marketPrices:
+          mode === 'replace'
+            ? (incoming.marketPrices ?? prev.marketPrices)
+            : { ...prev.marketPrices, ...(incoming.marketPrices ?? {}) },
+      }));
     },
-    [commitDb],
+    [commitDb, db.transactions, dividendsBySymbol],
   );
 
   const loadSampleData = useCallback(() => {
@@ -517,6 +550,10 @@ function NotebookProviderInner({ children }: { children: React.ReactNode }) {
 
   const resolveConflictUseRemote = useCallback(() => {
     if (!conflictRemoteDb) return;
+    if (syncTimerRef.current) {
+      clearTimeout(syncTimerRef.current);
+      syncTimerRef.current = null;
+    }
     const restored: StockNotebookDB = {
       version: conflictRemoteDb.version ?? 1,
       updatedAt: conflictRemoteDb.updatedAt ?? new Date().toISOString(),
@@ -535,6 +572,25 @@ function NotebookProviderInner({ children }: { children: React.ReactNode }) {
   const resolveConflictUseLocal = useCallback(async () => {
     await pushToDrive(db, true);
   }, [db, pushToDrive]);
+
+  const signOutAndClear = useCallback(async () => {
+    if (syncTimerRef.current) {
+      clearTimeout(syncTimerRef.current);
+      syncTimerRef.current = null;
+    }
+    clearLocalUserData();
+    setDb(createEmptyDB());
+    setDividendsBySymbol({});
+    setLivePrices({});
+    setSelectedDriveFileId('');
+    setDriveFileId(null);
+    setDriveFileName(null);
+    setLastSyncedAt(null);
+    setConflictRemoteDb(null);
+    setSyncError(null);
+    setSyncStatus('local');
+    await signOut();
+  }, []);
 
   const fetchDividendsForSymbols = useCallback(async (symbols: string[]) => {
     if (symbols.length === 0) return;
@@ -716,7 +772,7 @@ function NotebookProviderInner({ children }: { children: React.ReactNode }) {
   }, [commitDb, fetchPricesForSymbols, heldSymbols]);
 
   const effectiveMarketPrices = useMemo(
-    () => ({ ...livePrices, ...db.marketPrices }),
+    () => ({ ...db.marketPrices, ...livePrices }),
     [db.marketPrices, livePrices],
   );
 
@@ -765,6 +821,7 @@ function NotebookProviderInner({ children }: { children: React.ReactNode }) {
     syncNow,
     resolveConflictUseRemote,
     resolveConflictUseLocal,
+    signOutAndClear,
   };
 
   return <NotebookContext.Provider value={value}>{children}</NotebookContext.Provider>;
