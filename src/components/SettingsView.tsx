@@ -21,7 +21,20 @@ import {
   FileJson,
   Database,
   LogOut,
+  Fingerprint,
 } from 'lucide-react';
+import {
+  enrollBiometricLock,
+  isBiometricLockSupported,
+  isPwaStandalone,
+  loadAppLockConfig,
+  saveAppLockConfig,
+  suppressAppLockTemporarily,
+  updateAppLockDelay,
+  verifyBiometricLock,
+  type AppLockConfig,
+} from '@/lib/appLock';
+import { APP_LOCK_CHANGED_EVENT } from './AppLockGate';
 import { calculateFee, calculateTax } from '@/lib/calculator';
 import {
   exportTransactionsToCsv,
@@ -139,10 +152,66 @@ export function SettingsView() {
     message: string;
   } | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const [lockSupported, setLockSupported] = useState(false);
+  const [isPwa, setIsPwa] = useState(false);
+  const [lockConfig, setLockConfig] = useState<AppLockConfig | null>(null);
+  const [lockBusy, setLockBusy] = useState(false);
+  const [lockMessage, setLockMessage] = useState<string | null>(null);
 
   useEffect(() => {
     setForm(db.settings);
   }, [db.settings]);
+
+  useEffect(() => {
+    setIsPwa(isPwaStandalone());
+    setLockConfig(loadAppLockConfig());
+    void isBiometricLockSupported().then(setLockSupported);
+  }, []);
+
+  const handleEnableOrRebindLock = async () => {
+    setLockBusy(true);
+    setLockMessage(null);
+    try {
+      const cfg = await enrollBiometricLock(userEmail || 'Stock Notebook');
+      setLockConfig(cfg);
+      window.dispatchEvent(new Event(APP_LOCK_CHANGED_EVENT));
+      setLockMessage('已綁定本機生物辨識／手機密碼鎖');
+    } catch (err) {
+      setLockMessage(
+        err instanceof Error ? err.message : '啟用安全鎖失敗，請確認裝置已設定螢幕鎖定',
+      );
+    } finally {
+      setLockBusy(false);
+    }
+  };
+
+  const handleDisableLock = async () => {
+    if (!lockConfig) return;
+    setLockBusy(true);
+    setLockMessage(null);
+    try {
+      const ok = await verifyBiometricLock(lockConfig);
+      if (!ok) {
+        setLockMessage('需通過生物辨識或手機密碼驗證才能停用安全鎖');
+        return;
+      }
+      saveAppLockConfig(null);
+      setLockConfig(null);
+      window.dispatchEvent(new Event(APP_LOCK_CHANGED_EVENT));
+      setLockMessage('已停用 App 安全鎖');
+    } catch {
+      setLockMessage('已取消驗證，安全鎖維持啟用');
+    } finally {
+      setLockBusy(false);
+    }
+  };
+
+  const handleChangeLockDelay = (delayMs: number) => {
+    updateAppLockDelay(delayMs);
+    const updated = loadAppLockConfig();
+    setLockConfig(updated);
+    window.dispatchEvent(new Event(APP_LOCK_CHANGED_EVENT));
+  };
 
   const handleSave = (e: React.FormEvent) => {
     e.preventDefault();
@@ -212,6 +281,12 @@ export function SettingsView() {
         : syncStatus === 'conflict' || syncStatus === 'error'
           ? '同步異常'
           : '未選檔';
+
+  const lockSummary = !lockSupported
+    ? '裝置不支援'
+    : lockConfig?.enabled
+      ? '已啟用'
+      : '未啟用';
 
   return (
     <div className="mx-auto max-w-4xl space-y-4">
@@ -442,7 +517,10 @@ export function SettingsView() {
               <div className="flex flex-wrap items-center gap-2 pt-1">
                 <button
                   type="button"
-                  onClick={() => void pickDriveFile()}
+                  onClick={() => {
+                    suppressAppLockTemporarily(30000);
+                    void pickDriveFile();
+                  }}
                   disabled={!googlePickerConfigured || syncStatus === 'syncing'}
                   title={
                     googlePickerConfigured
@@ -557,7 +635,10 @@ export function SettingsView() {
             />
             <button
               type="button"
-              onClick={() => fileInputRef.current?.click()}
+              onClick={() => {
+                suppressAppLockTemporarily(30000);
+                fileInputRef.current?.click();
+              }}
               className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50"
             >
               <Upload className="h-4 w-4" />
@@ -599,6 +680,84 @@ export function SettingsView() {
               >
                 關閉
               </button>
+            </div>
+          )}
+        </div>
+      </CollapsibleSection>
+
+      {/* App Biometric / Passcode Lock */}
+      <CollapsibleSection
+        title="App 安全鎖（生物辨識／手機密碼）"
+        description="開啟 PWA 或從背景切回時，需透過 Face ID／指紋或手機解鎖密碼驗證"
+        icon={<Fingerprint className="h-5 w-5 text-slate-700" />}
+        summary={lockSummary}
+      >
+        <div className="space-y-4">
+          <div className="rounded-xl border border-slate-200 bg-slate-50 p-4 text-xs text-slate-600">
+            <div className="font-semibold text-slate-800">
+              目前狀態：{lockSummary}
+              {isPwa ? '（已偵測為手機 App / PWA 模式）' : '（目前為一般網頁瀏覽器模式）'}
+            </div>
+            <p className="mt-1">
+              使用瀏覽器原生 WebAuthn 平台驗證器（支援 iOS Face ID／Touch ID／密碼、Android 指紋／PIN、Windows Hello）。
+            </p>
+          </div>
+
+          {!lockSupported ? (
+            <p className="text-xs text-slate-500">
+              此裝置或瀏覽器目前不支援平台生物辨識安全鎖。
+            </p>
+          ) : (
+            <div className="space-y-3">
+              <div className="flex flex-wrap items-center gap-2.5">
+                <button
+                  type="button"
+                  disabled={lockBusy}
+                  onClick={() => void handleEnableOrRebindLock()}
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-slate-900 px-3.5 py-2 text-xs font-semibold text-white hover:bg-slate-800 disabled:opacity-50"
+                >
+                  <Fingerprint className="h-4 w-4" />
+                  {lockConfig?.enabled ? '重新綁定此裝置' : '啟用生物辨識／手機密碼鎖'}
+                </button>
+
+                {lockConfig?.enabled && !isPwa && (
+                  <button
+                    type="button"
+                    disabled={lockBusy}
+                    onClick={() => void handleDisableLock()}
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-rose-200 bg-rose-50 px-3.5 py-2 text-xs font-semibold text-rose-700 hover:bg-rose-100 disabled:opacity-50"
+                  >
+                    停用安全鎖
+                  </button>
+                )}
+              </div>
+
+              {lockConfig?.enabled && isPwa && (
+                <p className="text-[11px] text-slate-500">
+                  手機 App (PWA) 模式下安全鎖為強制保護，可隨時重新綁定或調整重新鎖定時機。
+                </p>
+              )}
+
+              {lockConfig?.enabled && (
+                <div className="flex flex-wrap items-center gap-2 pt-1">
+                  <label className="text-xs font-semibold text-slate-700">
+                    切回前景重新鎖定時機：
+                  </label>
+                  <select
+                    value={lockConfig.reLockDelayMs}
+                    onChange={(e) => handleChangeLockDelay(Number(e.target.value))}
+                    className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs text-slate-900"
+                  >
+                    <option value={0}>立即鎖定</option>
+                    <option value={60000}>離開超過 1 分鐘</option>
+                    <option value={300000}>離開超過 5 分鐘</option>
+                  </select>
+                </div>
+              )}
+
+              {lockMessage && (
+                <p className="text-xs font-medium text-blue-700">{lockMessage}</p>
+              )}
             </div>
           )}
         </div>
