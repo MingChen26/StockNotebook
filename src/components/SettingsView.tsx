@@ -22,6 +22,8 @@ import {
   Database,
   LogOut,
   Fingerprint,
+  Archive,
+  X,
 } from 'lucide-react';
 import {
   enrollBiometricLock,
@@ -134,6 +136,13 @@ export function SettingsView() {
     pickDriveFile,
     createNewDriveFile,
     selectDriveFileById,
+    backupConfig,
+    backupStatus,
+    backupError,
+    backupFiles,
+    pickBackupFolder,
+    clearBackupFolder,
+    runBackupNow,
     syncNow,
     resolveConflictUseRemote,
     resolveConflictUseLocal,
@@ -281,6 +290,18 @@ export function SettingsView() {
         : syncStatus === 'conflict' || syncStatus === 'error'
           ? '同步異常'
           : '未選檔';
+
+  const backupSummary = !googleAuthConfigured || !isAuthenticated
+    ? '需登入 Google'
+    : !backupConfig?.folderId
+      ? '未啟用'
+      : backupStatus === 'backing_up'
+        ? '備份中'
+        : backupStatus === 'error'
+          ? '備份異常'
+          : backupConfig.lastBackupMonth
+            ? `已備份 ${backupConfig.lastBackupMonth}`
+            : '待備份';
 
   const lockSummary = !lockSupported
     ? '裝置不支援'
@@ -610,6 +631,160 @@ export function SettingsView() {
                       以本機覆寫雲端
                     </button>
                   </div>
+                </div>
+              )}
+            </div>
+          )}
+        </div>
+      </CollapsibleSection>
+
+      {/* Google Drive Monthly Auto-Backup */}
+      <CollapsibleSection
+        title="Google Drive 每月自動備份"
+        description="自訂備份資料夾，每月自動備份並最多保留 6 份"
+        icon={<Archive className="h-5 w-5 text-emerald-600" />}
+        summary={backupSummary}
+      >
+        <div className="rounded-xl border border-slate-200 bg-slate-50 p-4 text-sm">
+          {!googleAuthConfigured ? (
+            <p className="text-xs text-slate-600">
+              目前為本機離線模式，請先設定 Google OAuth 後即可使用 Google Drive 每月自動備份。
+            </p>
+          ) : !isAuthenticated ? (
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <p className="text-xs text-slate-600">
+                請先登入 Google 帳號，再選擇要存放每月自動備份的資料夾。
+              </p>
+              <button
+                type="button"
+                onClick={() => void signIn('google')}
+                className="rounded-lg bg-slate-900 px-3.5 py-2 text-xs font-semibold text-white hover:bg-slate-800"
+              >
+                登入 Google 帳號
+              </button>
+            </div>
+          ) : (
+            <div className="space-y-3">
+              {backupConfig?.folderId ? (
+                <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-700">
+                  <div>
+                    備份資料夾：
+                    <span className="font-semibold text-slate-900">
+                      {backupConfig.folderName}
+                    </span>
+                    <a
+                      href={`https://drive.google.com/drive/folders/${encodeURIComponent(backupConfig.folderId)}`}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="ml-1 inline-flex items-center gap-0.5 text-blue-600 hover:underline"
+                    >
+                      <ExternalLink className="h-3 w-3" />
+                    </a>
+                    {backupConfig.lastBackupAt && (
+                      <span className="ml-2 text-slate-500">
+                        (上次備份：{new Date(backupConfig.lastBackupAt).toLocaleString('zh-TW')})
+                      </span>
+                    )}
+                  </div>
+                </div>
+              ) : (
+                <p className="text-xs text-slate-600">
+                  尚未選擇備份資料夾，目前不會執行自動備份。
+                </p>
+              )}
+
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    suppressAppLockTemporarily(30000);
+                    void pickBackupFolder();
+                  }}
+                  disabled={!googlePickerConfigured || backupStatus === 'backing_up'}
+                  title={
+                    googlePickerConfigured
+                      ? '開啟 Google Drive 資料夾選取視窗'
+                      : '需先於環境變數設定 GOOGLE_API_KEY 才能開啟 Google 選檔視窗'
+                  }
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-slate-900 px-3.5 py-2 text-xs font-semibold text-white hover:bg-slate-800 disabled:cursor-not-allowed disabled:opacity-50"
+                >
+                  <FolderOpen className="h-3.5 w-3.5" />
+                  {backupConfig?.folderId ? '更換備份資料夾' : '選擇備份資料夾'}
+                </button>
+
+                {backupConfig?.folderId && (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => void runBackupNow()}
+                      disabled={backupStatus === 'backing_up' || db.transactions.length === 0}
+                      className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-100 disabled:cursor-not-allowed disabled:opacity-50"
+                    >
+                      <RefreshCw
+                        className={`h-3.5 w-3.5 ${backupStatus === 'backing_up' ? 'animate-spin' : ''}`}
+                      />
+                      立即備份
+                    </button>
+                    <button
+                      type="button"
+                      onClick={clearBackupFolder}
+                      disabled={backupStatus === 'backing_up'}
+                      className="inline-flex items-center gap-1.5 rounded-lg border border-rose-200 bg-rose-50 px-3.5 py-2 text-xs font-semibold text-rose-700 hover:bg-rose-100 disabled:opacity-50"
+                    >
+                      <X className="h-3.5 w-3.5" />
+                      清除路徑（停用備份）
+                    </button>
+                  </>
+                )}
+              </div>
+
+              {!googlePickerConfigured && (
+                <p className="text-[11px] text-slate-500">
+                  提示：需於環境變數設定{' '}
+                  <code className="rounded bg-slate-200 px-1 py-0.5">GOOGLE_API_KEY</code>{' '}
+                  才能開啟 Google Drive 資料夾選取視窗。
+                </p>
+              )}
+
+              {backupError && (
+                <div className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs text-amber-800">
+                  {backupError}
+                </div>
+              )}
+
+              {backupConfig?.folderId && backupFiles.length > 0 && (
+                <div className="space-y-1.5 border-t border-slate-200 pt-3">
+                  <div className="text-xs font-semibold text-slate-700">
+                    雲端備份紀錄（最多保留 6 份）：
+                  </div>
+                  <ul className="space-y-1">
+                    {backupFiles.map((file) => (
+                      <li
+                        key={file.id}
+                        className="flex items-center justify-between gap-2 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs"
+                      >
+                        <div className="min-w-0 truncate text-slate-800">
+                          <span className="font-medium">{file.name}</span>
+                          {(file.modifiedTime || file.createdTime) && (
+                            <span className="ml-2 text-slate-500">
+                              {new Date(
+                                file.modifiedTime || file.createdTime || '',
+                              ).toLocaleString('zh-TW')}
+                            </span>
+                          )}
+                        </div>
+                        <a
+                          href={`https://drive.google.com/file/d/${encodeURIComponent(file.id)}/view`}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="inline-flex shrink-0 items-center gap-1 text-blue-600 hover:underline"
+                        >
+                          開啟
+                          <ExternalLink className="h-3 w-3" />
+                        </a>
+                      </li>
+                    ))}
+                  </ul>
                 </div>
               )}
             </div>

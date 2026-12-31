@@ -21,15 +21,23 @@ import {
   createSampleDB,
   DEFAULT_SETTINGS,
   loadDividendCache,
+  loadDriveBackupConfig,
   loadLivePricesCache,
   loadLocalDB,
   loadSelectedDriveFileId,
   saveDividendCache,
+  saveDriveBackupConfig,
   saveLivePricesCache,
   saveLocalDB,
   saveSelectedDriveFileId,
 } from '@/lib/storage';
-import { openGoogleDrivePicker } from '@/lib/googlePicker';
+import {
+  getCurrentBackupMonth,
+  shouldRunMonthlyBackup,
+  type AutoBackupConfig,
+  type DriveBackupFile,
+} from '@/lib/backup';
+import { openGoogleDriveFolderPicker, openGoogleDrivePicker } from '@/lib/googlePicker';
 import type { DividendEvent, StockInfoResult } from '@/lib/twStockApi';
 import type {
   PortfolioResult,
@@ -39,6 +47,7 @@ import type {
 } from '@/types/stock';
 
 export type SyncStatus = 'local' | 'syncing' | 'synced' | 'error' | 'conflict';
+export type BackupStatus = 'disabled' | 'idle' | 'backing_up' | 'backed_up' | 'error';
 
 interface NotebookContextValue {
   db: StockNotebookDB;
@@ -60,6 +69,14 @@ interface NotebookContextValue {
   pickDriveFile: () => Promise<void>;
   createNewDriveFile: () => Promise<void>;
   selectDriveFileById: (input: string) => Promise<void>;
+  backupConfig: AutoBackupConfig | null;
+  backupStatus: BackupStatus;
+  backupError: string | null;
+  backupFiles: DriveBackupFile[];
+  pickBackupFolder: () => Promise<void>;
+  clearBackupFolder: () => void;
+  runBackupNow: () => Promise<void>;
+  refreshBackupList: () => Promise<void>;
   dividendsLoading: boolean;
   autoDividendCount: number;
   refreshDividends: () => Promise<void>;
@@ -108,6 +125,14 @@ function NotebookProviderInner({ children }: { children: React.ReactNode }) {
   const [driveFileId, setDriveFileId] = useState<string | null>(null);
   const [driveFileName, setDriveFileName] = useState<string | null>(null);
   const [conflictRemoteDb, setConflictRemoteDb] = useState<StockNotebookDB | null>(null);
+  const [initialDrivePullSettled, setInitialDrivePullSettled] = useState(false);
+  const [backupConfig, setBackupConfig] = useState<AutoBackupConfig | null>(null);
+  const [backupStatus, setBackupStatus] = useState<BackupStatus>('disabled');
+  const [backupError, setBackupError] = useState<string | null>(null);
+  const [backupFiles, setBackupFiles] = useState<DriveBackupFile[]>([]);
+  const [currentBackupMonth, setCurrentBackupMonth] = useState<string>(() =>
+    getCurrentBackupMonth(),
+  );
   const [dividendsBySymbol, setDividendsBySymbol] = useState<Record<string, DividendEvent[]>>({});
   const [dividendsLoading, setDividendsLoading] = useState(false);
   const [livePrices, setLivePrices] = useState<Record<string, number>>({});
@@ -118,6 +143,9 @@ function NotebookProviderInner({ children }: { children: React.ReactNode }) {
   const inFlightPriceSymbolsRef = useRef<Set<string>>(new Set());
   const syncTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const initialDrivePullDone = useRef(false);
+  const attemptedBackupKeyRef = useRef<string | null>(null);
+  const fetchedBackupFolderRef = useRef<string | null>(null);
+  const backupOpSeqRef = useRef(0);
 
   const isAuthenticated =
     sessionStatus === 'authenticated' &&
@@ -135,6 +163,9 @@ function NotebookProviderInner({ children }: { children: React.ReactNode }) {
     if (savedDriveId) {
       setDriveFileId(savedDriveId);
     }
+    const savedBackupConfig = loadDriveBackupConfig();
+    setBackupConfig(savedBackupConfig);
+    setBackupStatus(savedBackupConfig?.folderId ? 'idle' : 'disabled');
     setHydrated(true);
 
     fetch('/api/config')
@@ -282,6 +313,8 @@ function NotebookProviderInner({ children }: { children: React.ReactNode }) {
       } catch (err) {
         setSyncStatus('error');
         setSyncError(err instanceof Error ? err.message : '雲端讀取失敗');
+      } finally {
+        setInitialDrivePullSettled(true);
       }
     },
     [defaultDriveFileConfigured, isAuthenticated, pushToDrive, selectedDriveFileId],
@@ -292,11 +325,13 @@ function NotebookProviderInner({ children }: { children: React.ReactNode }) {
     if (!hydrated || !configLoaded) return;
     if (!isAuthenticated || !hasDriveTarget) {
       initialDrivePullDone.current = false;
+      setInitialDrivePullSettled(true);
       setSyncStatus('local');
       return;
     }
     if (initialDrivePullDone.current) return;
     initialDrivePullDone.current = true;
+    setInitialDrivePullSettled(false);
     void pullFromDrive();
   }, [configLoaded, hasDriveTarget, hydrated, isAuthenticated, pullFromDrive]);
 
@@ -589,8 +624,227 @@ function NotebookProviderInner({ children }: { children: React.ReactNode }) {
     setConflictRemoteDb(null);
     setSyncError(null);
     setSyncStatus('local');
+    setBackupConfig(null);
+    setBackupFiles([]);
+    setBackupError(null);
+    setBackupStatus('disabled');
+    backupOpSeqRef.current += 1;
+    attemptedBackupKeyRef.current = null;
+    fetchedBackupFolderRef.current = null;
     await signOut();
   }, []);
+
+  const refreshBackupListForFolder = useCallback(
+    async (folderId: string) => {
+      if (!isAuthenticated || !folderId) return;
+      const opSeq = backupOpSeqRef.current;
+      try {
+        const res = await fetch(
+          `/api/drive/backup?folderId=${encodeURIComponent(folderId)}`,
+          { cache: 'no-store' },
+        );
+        if (backupOpSeqRef.current !== opSeq) return;
+        if (!res.ok) {
+          const err = (await res.json()) as { error?: string };
+          throw new Error(err.error || '無法讀取備份列表');
+        }
+        const payload = (await res.json()) as {
+          folderId: string;
+          folderName?: string;
+          backups?: DriveBackupFile[];
+        };
+        if (backupOpSeqRef.current !== opSeq) return;
+        setBackupFiles(payload.backups ?? []);
+        setBackupError(null);
+        setBackupConfig((prev) => {
+          if (!prev || prev.folderId !== payload.folderId) return prev;
+          if (!payload.folderName || payload.folderName === prev.folderName) return prev;
+          const updated: AutoBackupConfig = {
+            ...prev,
+            folderName: payload.folderName,
+          };
+          saveDriveBackupConfig(updated);
+          return updated;
+        });
+      } catch (err) {
+        if (backupOpSeqRef.current !== opSeq) return;
+        setBackupError(
+          err instanceof Error ? err.message : '讀取 Google Drive 備份列表失敗',
+        );
+      }
+    },
+    [isAuthenticated],
+  );
+
+  const refreshBackupList = useCallback(async () => {
+    if (!backupConfig?.folderId) return;
+    await refreshBackupListForFolder(backupConfig.folderId);
+  }, [backupConfig?.folderId, refreshBackupListForFolder]);
+
+  const executeBackup = useCallback(
+    async (
+      folderId: string,
+      folderName: string,
+      dbSnapshot: StockNotebookDB,
+      force: boolean,
+    ) => {
+      if (!isAuthenticated || !folderId) return;
+      const opSeq = backupOpSeqRef.current;
+      setBackupStatus('backing_up');
+      setBackupError(null);
+      try {
+        const month = getCurrentBackupMonth();
+        const res = await fetch('/api/drive/backup', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            folderId,
+            month,
+            data: dbSnapshot,
+            force,
+          }),
+        });
+        if (backupOpSeqRef.current !== opSeq) return;
+        if (!res.ok) {
+          const err = (await res.json()) as { error?: string };
+          throw new Error(err.error || 'Google Drive 備份失敗');
+        }
+        const result = (await res.json()) as {
+          folderId: string;
+          folderName: string;
+          month: string;
+          backupAt: string;
+          backups: DriveBackupFile[];
+        };
+        if (backupOpSeqRef.current !== opSeq) return;
+        const updatedConfig: AutoBackupConfig = {
+          folderId: result.folderId || folderId,
+          folderName: result.folderName || folderName,
+          lastBackupMonth: result.month,
+          lastBackupAt: result.backupAt,
+        };
+        setBackupConfig(updatedConfig);
+        saveDriveBackupConfig(updatedConfig);
+        setBackupFiles(result.backups ?? []);
+        setBackupStatus('backed_up');
+        setBackupError(null);
+      } catch (err) {
+        if (backupOpSeqRef.current !== opSeq) return;
+        setBackupStatus('error');
+        setBackupError(
+          err instanceof Error ? err.message : 'Google Drive 自動備份失敗',
+        );
+      }
+    },
+    [isAuthenticated],
+  );
+
+  const pickBackupFolder = useCallback(async () => {
+    if (!isAuthenticated) return;
+    setBackupError(null);
+    try {
+      const picked = await openGoogleDriveFolderPicker();
+      if (!picked) return;
+      const isSameFolder = backupConfig?.folderId === picked.folderId;
+      const nextConfig: AutoBackupConfig = {
+        folderId: picked.folderId,
+        folderName: picked.folderName,
+        lastBackupMonth: isSameFolder ? backupConfig?.lastBackupMonth ?? null : null,
+        lastBackupAt: isSameFolder ? backupConfig?.lastBackupAt ?? null : null,
+      };
+      backupOpSeqRef.current += 1;
+      attemptedBackupKeyRef.current = null;
+      fetchedBackupFolderRef.current = picked.folderId;
+      setBackupConfig(nextConfig);
+      saveDriveBackupConfig(nextConfig);
+      setBackupStatus(nextConfig.lastBackupMonth ? 'backed_up' : 'idle');
+
+      const monthNow = getCurrentBackupMonth();
+      setCurrentBackupMonth(monthNow);
+      if (!shouldRunMonthlyBackup(nextConfig, monthNow, db.transactions.length)) {
+        await refreshBackupListForFolder(picked.folderId);
+      }
+    } catch (err) {
+      setBackupStatus('error');
+      setBackupError(
+        err instanceof Error ? err.message : '無法開啟 Google Drive 資料夾選取視窗',
+      );
+    }
+  }, [backupConfig, db.transactions.length, isAuthenticated, refreshBackupListForFolder]);
+
+  const clearBackupFolder = useCallback(() => {
+    backupOpSeqRef.current += 1;
+    saveDriveBackupConfig(null);
+    setBackupConfig(null);
+    setBackupFiles([]);
+    setBackupError(null);
+    setBackupStatus('disabled');
+    attemptedBackupKeyRef.current = null;
+    fetchedBackupFolderRef.current = null;
+  }, []);
+
+  const runBackupNow = useCallback(async () => {
+    if (!isAuthenticated || !backupConfig?.folderId || db.transactions.length === 0) {
+      return;
+    }
+    await executeBackup(backupConfig.folderId, backupConfig.folderName, db, true);
+  }, [backupConfig, db, executeBackup, isAuthenticated]);
+
+  // Refresh current backup month when tab/PWA returns to foreground
+  useEffect(() => {
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === 'visible') {
+        const latestMonth = getCurrentBackupMonth();
+        setCurrentBackupMonth((prev) => (prev === latestMonth ? prev : latestMonth));
+      }
+    };
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+    return () => {
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+    };
+  }, []);
+
+  // Fetch existing backup list when authenticated with a configured folder
+  useEffect(() => {
+    if (!hydrated || !configLoaded || !isAuthenticated || !backupConfig?.folderId) {
+      return;
+    }
+    if (fetchedBackupFolderRef.current === backupConfig.folderId) {
+      return;
+    }
+    fetchedBackupFolderRef.current = backupConfig.folderId;
+    void refreshBackupListForFolder(backupConfig.folderId);
+  }, [backupConfig?.folderId, configLoaded, hydrated, isAuthenticated, refreshBackupListForFolder]);
+
+  // Automatically run monthly backup when a backup folder is configured
+  useEffect(() => {
+    if (!hydrated || !configLoaded || !isAuthenticated || !backupConfig?.folderId) {
+      return;
+    }
+    if (hasDriveTarget && (!initialDrivePullSettled || syncStatus !== 'synced')) {
+      return;
+    }
+    if (!shouldRunMonthlyBackup(backupConfig, currentBackupMonth, db.transactions.length)) {
+      return;
+    }
+    const attemptKey = `${backupConfig.folderId}:${currentBackupMonth}`;
+    if (attemptedBackupKeyRef.current === attemptKey) {
+      return;
+    }
+    attemptedBackupKeyRef.current = attemptKey;
+    void executeBackup(backupConfig.folderId, backupConfig.folderName, db, false);
+  }, [
+    backupConfig,
+    configLoaded,
+    currentBackupMonth,
+    db,
+    executeBackup,
+    hasDriveTarget,
+    hydrated,
+    initialDrivePullSettled,
+    isAuthenticated,
+    syncStatus,
+  ]);
 
   const fetchDividendsForSymbols = useCallback(async (symbols: string[]) => {
     if (symbols.length === 0) return;
@@ -803,6 +1057,14 @@ function NotebookProviderInner({ children }: { children: React.ReactNode }) {
     pickDriveFile,
     createNewDriveFile,
     selectDriveFileById,
+    backupConfig,
+    backupStatus,
+    backupError,
+    backupFiles,
+    pickBackupFolder,
+    clearBackupFolder,
+    runBackupNow,
+    refreshBackupList,
     dividendsLoading,
     autoDividendCount: autoDividends.length,
     refreshDividends,

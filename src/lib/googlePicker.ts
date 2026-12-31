@@ -3,6 +3,11 @@ export interface PickedDriveFile {
   fileName: string;
 }
 
+export interface PickedDriveFolder {
+  folderId: string;
+  folderName: string;
+}
+
 interface PickerConfigResponse {
   accessToken: string;
   apiKey: string;
@@ -25,10 +30,11 @@ interface GapiGlobal {
 
 interface GooglePickerNamespace {
   Action: { PICKED: string; CANCEL: string };
-  ViewId: { DOCS: string };
+  ViewId: { DOCS: string; FOLDERS: string };
   DocsView: new (viewId?: string) => {
     setIncludeFolders: (include: boolean) => unknown;
     setSelectFolderEnabled: (enabled: boolean) => unknown;
+    setMimeTypes: (mimeTypes: string) => unknown;
   };
   PickerBuilder: new () => {
     setAppId: (appId: string) => GooglePickerBuilderInstance;
@@ -39,6 +45,7 @@ interface GooglePickerBuilderInstance {
   setAppId: (appId: string) => GooglePickerBuilderInstance;
   setOAuthToken: (token: string) => GooglePickerBuilderInstance;
   setDeveloperKey: (key: string) => GooglePickerBuilderInstance;
+  setTitle: (title: string) => GooglePickerBuilderInstance;
   addView: (view: unknown) => GooglePickerBuilderInstance;
   setCallback: (cb: (data: GooglePickerCallbackData) => void) => GooglePickerBuilderInstance;
   build: () => { setVisible: (visible: boolean) => void };
@@ -146,6 +153,55 @@ export async function openGoogleDrivePicker(): Promise<PickedDriveFile | null> {
             resolve({
               fileId: doc.id,
               fileName: doc.name || 'stock_notebook_db.json',
+            });
+            return;
+          }
+        }
+        if (data.action === pickerNs.Action.CANCEL) {
+          resolve(null);
+        }
+      })
+      .build();
+
+    picker.setVisible(true);
+  });
+}
+
+/**
+ * Open Google Drive Picker so the user can select a destination folder for automatic backups.
+ */
+export async function openGoogleDriveFolderPicker(): Promise<PickedDriveFolder | null> {
+  const res = await fetch('/api/drive/picker-config', { cache: 'no-store' });
+  const cfg = (await res.json()) as Partial<PickerConfigResponse> & { error?: string };
+  if (!res.ok || !cfg.accessToken || !cfg.apiKey || !cfg.appId) {
+    throw new Error(cfg.error || '無法取得 Google Picker 設定');
+  }
+
+  await loadGooglePickerSdk();
+  const pickerNs = getWindow().google?.picker;
+  if (!pickerNs) {
+    throw new Error('Google Picker 初始化失敗');
+  }
+
+  return new Promise<PickedDriveFolder | null>((resolve) => {
+    const view = new pickerNs.DocsView(pickerNs.ViewId.FOLDERS);
+    view.setIncludeFolders(true);
+    view.setSelectFolderEnabled(true);
+    view.setMimeTypes('application/vnd.google-apps.folder');
+
+    const picker = new pickerNs.PickerBuilder()
+      .setAppId(cfg.appId as string)
+      .setOAuthToken(cfg.accessToken as string)
+      .setDeveloperKey(cfg.apiKey as string)
+      .setTitle('選擇 Google Drive 備份資料夾')
+      .addView(view)
+      .setCallback((data: GooglePickerCallbackData) => {
+        if (data.action === pickerNs.Action.PICKED) {
+          const doc = data.docs?.[0];
+          if (doc?.id) {
+            resolve({
+              folderId: doc.id,
+              folderName: doc.name || 'Google Drive 資料夾',
             });
             return;
           }

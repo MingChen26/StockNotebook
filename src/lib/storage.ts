@@ -1,9 +1,11 @@
 import type { Settings, StockNotebookDB } from '@/types/stock';
+import type { AutoBackupConfig } from './backup';
 import type { DividendEvent } from './twStockApi';
 
 export const LOCAL_STORAGE_KEY = 'stock_notebook_db_v1';
 export const DIVIDEND_CACHE_STORAGE_KEY = 'stock_notebook_dividends_cache_v2';
 export const DRIVE_FILE_ID_STORAGE_KEY = 'stock_notebook_drive_file_id_v1';
+export const DRIVE_BACKUP_CONFIG_STORAGE_KEY = 'stock_notebook_drive_backup_v1';
 export const LIVE_PRICES_CACHE_KEY = 'stock_notebook_live_prices_v1';
 const APP_LOCK_STORAGE_KEY = 'stock_notebook_app_lock_v1';
 
@@ -127,6 +129,60 @@ export function saveSelectedDriveFileId(fileId: string): void {
   }
 }
 
+export function loadDriveBackupConfig(): AutoBackupConfig | null {
+  if (typeof window === 'undefined') {
+    return null;
+  }
+  try {
+    const raw = window.localStorage.getItem(DRIVE_BACKUP_CONFIG_STORAGE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<AutoBackupConfig>;
+    if (!parsed || typeof parsed.folderId !== 'string' || !parsed.folderId.trim()) {
+      return null;
+    }
+    return {
+      folderId: parsed.folderId.trim(),
+      folderName:
+        typeof parsed.folderName === 'string' && parsed.folderName.trim()
+          ? parsed.folderName.trim()
+          : 'Google Drive 資料夾',
+      lastBackupMonth:
+        typeof parsed.lastBackupMonth === 'string' && parsed.lastBackupMonth.trim()
+          ? parsed.lastBackupMonth.trim()
+          : null,
+      lastBackupAt:
+        typeof parsed.lastBackupAt === 'string' && parsed.lastBackupAt.trim()
+          ? parsed.lastBackupAt.trim()
+          : null,
+    };
+  } catch {
+    return null;
+  }
+}
+
+export function saveDriveBackupConfig(config: AutoBackupConfig | null): void {
+  if (typeof window === 'undefined') {
+    return;
+  }
+  try {
+    if (!config || !config.folderId.trim()) {
+      window.localStorage.removeItem(DRIVE_BACKUP_CONFIG_STORAGE_KEY);
+      return;
+    }
+    window.localStorage.setItem(
+      DRIVE_BACKUP_CONFIG_STORAGE_KEY,
+      JSON.stringify({
+        folderId: config.folderId.trim(),
+        folderName: config.folderName.trim() || 'Google Drive 資料夾',
+        lastBackupMonth: config.lastBackupMonth ?? null,
+        lastBackupAt: config.lastBackupAt ?? null,
+      }),
+    );
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
 export function loadLivePricesCache(): Record<string, number> {
   if (typeof window === 'undefined') {
     return {};
@@ -159,6 +215,7 @@ export function clearLocalUserData(): void {
   try {
     window.localStorage.removeItem(LOCAL_STORAGE_KEY);
     window.localStorage.removeItem(DRIVE_FILE_ID_STORAGE_KEY);
+    window.localStorage.removeItem(DRIVE_BACKUP_CONFIG_STORAGE_KEY);
     window.localStorage.removeItem(DIVIDEND_CACHE_STORAGE_KEY);
     window.localStorage.removeItem(LIVE_PRICES_CACHE_KEY);
     window.localStorage.removeItem(APP_LOCK_STORAGE_KEY);
